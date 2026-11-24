@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 2<span class="ver">versão 2026-11-07b</span></div>
+  <div class="sub">Sub-22 · Fase 2<span class="ver">versão 2026-11-09a</span></div>
 </div>
 
 <div class="container">
@@ -1322,7 +1322,7 @@ function tick(){
   // alerta sonoro: dispara ao SAIR da faixa, e repete a cada ~10s
   // enquanto continuar fora — antes só disparava uma vez e ficava mudo.
   if(RUN.totalTimeSec % 5 === 0 && pace!=null && zone){
-    var status = pace < zone.min ? 'fast' : (pace > zone.max ? 'slow' : 'target');
+    var status = pace < zone.min ? 'fast' : ((pace > zone.max && !slowOk(zone.min)) ? 'slow' : 'target');
     var changed = status !== RUN.lastAlertStatus;
     var dueForReminder = status!=='target' && (RUN.totalTimeSec - RUN.lastReminderAt) >= 8;
     if(changed || dueForReminder){
@@ -1366,10 +1366,13 @@ async function clearInProgressSnapshot(){
   try{ await storeSet('inprogress:session', null); }catch(e){}
 }
 
+// Zonas fáceis/de recuperação (limite rápido a partir de 5:40/km): correr MAIS DEVAGAR não é erro
+// (regra do plano). Só passar do limite rápido conta como fora da faixa.
+function slowOk(minPace){ return minPace!=null && minPace >= 340; }
 function statusFromPace(pace, zone){
   if(!zone || pace==null) return 'idle';
   if(pace<zone.min) return 'fast';
-  if(pace>zone.max) return 'slow';
+  if(pace>zone.max && !slowOk(zone.min)) return 'slow';
   return 'target';
 }
 
@@ -1479,7 +1482,7 @@ function renderRunSplits(){
       var r = lg[j];
       if(!(r.distanceM > 0 && r.timeSec > 0)){ rows.push('<div class="run-split-row"><span class="k">'+(j+1)+'. '+r.label+'</span><span>—</span></div>'); continue; }
       var rp = r.timeSec / (r.distanceM/1000);
-      var okb = (r.targetMin != null) ? (rp >= r.targetMin && rp <= r.targetMax) : null;
+      var okb = (r.targetMin != null) ? (rp >= r.targetMin && (rp <= r.targetMax || slowOk(r.targetMin))) : null;
       rows.push('<div class="run-split-row"><span class="k">'+(j+1)+'. '+r.label+'</span><span><b>'+secToPace(rp).replace(/^0/,'')+'</b>'+(okb===null ? '' : (okb ? ' ✓' : ' ✗'))+' <small>'+Math.round(r.distanceM)+' m</small></span></div>');
     }
     if(!rows.length) rows.push('<div class="run-split-row cur"><span class="k">Nenhum bloco concluído ainda</span><span></span></div>');
@@ -1609,7 +1612,7 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-11-07b', date: RUN.startedAt, workoutName: RUN.workout.name,
+  await storeSet('trace:last', { appVersion: '2026-11-09a', date: RUN.startedAt, workoutName: RUN.workout.name,
     appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
@@ -1650,7 +1653,7 @@ function buildAnalysisHtml(s){
       var p = bp[i];
       var z = ANALYSIS_ZONES[analysisZoneIdx(p)];
       var w = bmax > bmin ? 40 + 60 * (bmax - p) / (bmax - bmin) : 70;
-      var chk = (b.targetMin != null) ? ((p >= b.targetMin && p <= b.targetMax) ? ' <span style="color:#fff;">✓</span>' : ' <span style="color:#8e8e93;">✗</span>') : '';
+      var chk = (b.targetMin != null) ? ((p >= b.targetMin && (p <= b.targetMax || slowOk(b.targetMin))) ? ' <span style="color:#fff;">✓</span>' : ' <span style="color:#8e8e93;">✗</span>') : '';
       var tgt = (b.targetMin != null) ? '<span style="color:var(--muted);"> · alvo '+secToPace(b.targetMin)+'–'+secToPace(b.targetMax)+'</span>' : '';
       html += '<div style="margin:5px 0; font-size:12px;">'+
         '<div style="display:flex; align-items:baseline; gap:8px;">'+
@@ -1844,7 +1847,7 @@ async function renderHistory(){
     var dateStr = d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
     var blocksHtml = s.blocks.map(function(b){
       var actualPace = b.distanceM>0 ? (b.timeSec/(b.distanceM/1000)) : null;
-      var inRange = actualPace!=null && b.targetMin!=null && actualPace>=b.targetMin && actualPace<=b.targetMax;
+      var inRange = actualPace!=null && b.targetMin!=null && actualPace>=b.targetMin && (actualPace<=b.targetMax || slowOk(b.targetMin));
       var rawTag = '<div style="font-size:11px; color:var(--muted); margin-top:2px;">'+
         Math.round(b.distanceM)+'m em '+secToClock(b.timeSec)+
         (b.prescribedType==='manual' ? ' (registrado manualmente)' :
