@@ -48,7 +48,7 @@ jobs:
           cat > capacitor.config.json <<'JSON'
           {
             "appId": "br.com.fabio.ritmoalerta.nativo",
-            "appName": "Ritmo Alerta Nativo",
+            "appName": "RUNN, FOREST!",
             "webDir": "www",
             "android": { "useLegacyBridge": true, "adjustMarginsForEdgeToEdge": "force" }
           }
@@ -71,13 +71,15 @@ jobs:
           m.write_text(s)
           print(s)
           PY
-          # ícone do app (usa o ícone do PWA no lugar do padrão do Capacitor)
+          # ícone do app (icon-nativo-512.png, ou o ícone do PWA se faltar)
           RES=native/android/app/src/main/res
           rm -rf $RES/mipmap-anydpi-v26
+          SRC=icon-nativo-512.png
+          [ -f "$SRC" ] || SRC=icon-512.png
           for d in $RES/mipmap-*; do
-            cp icon-512.png $d/ic_launcher.png
-            cp icon-512.png $d/ic_launcher_round.png
-            cp icon-512.png $d/ic_launcher_foreground.png
+            cp $SRC $d/ic_launcher.png
+            cp $SRC $d/ic_launcher_round.png
+            cp $SRC $d/ic_launcher_foreground.png
           done
 
       - name: Compilar APK
