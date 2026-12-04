@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 2<span class="ver">versão 2026-11-09a</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-04c</span></div>
 </div>
 
 <div class="container">
@@ -313,6 +313,9 @@
         <button class="btn btn-sm" onclick="toggleManualForm()">+ Registro manual</button>
         <button class="btn btn-sm" onclick="importSem1()">Importar Semana 1 (A, B, D do Runkeeper)</button>
         <button class="btn btn-sm" onclick="exportTrace()">Baixar trilha GPS da última corrida</button>
+        <button class="btn btn-sm" onclick="exportBackup()">Exportar backup completo</button>
+        <button class="btn btn-sm" onclick="importBackup()">Importar backup</button>
+        <input type="file" id="backupFile" accept="application/json,.json" style="display:none" onchange="onBackupFile(event)">
       </div>
       <div id="manualForm" style="display:none; margin-top:10px;">
         <div class="field"><label>Treino</label><select id="manWorkout"></select></div>
@@ -447,21 +450,7 @@ var LOCAL_SESSIONS = [];
 
 /* ============ DEFAULTS ============ */
 var DEFAULT_ZONES = [
-  {id:'facil', name:'Fácil', min:375, max:405, color:'#4c8bf5'},
   {id:'recuperacao', name:'Recuperação', min:390, max:480, color:'#8C8C8C'},
-  {id:'tempo', name:'Tempo/Limiar', min:305, max:315, color:'#E8551D'},
-  {id:'intervalado', name:'Intervalado', min:265, max:280, color:'#d43f3f'},
-  {id:'alvo', name:'Ritmo Alvo (Prova)', min:285, max:292, color:'#F2B705'},
-  {id:'intervalado_s2', name:'Intervalado (Sem.2)', min:265, max:275, color:'#d43f3f'},
-  {id:'intervalado_s3', name:'Intervalado (Sem.3)', min:275, max:285, color:'#d43f3f'},
-  {id:'intervalado_s4', name:'Intervalado (Sem.4)', min:280, max:290, color:'#d43f3f'},
-  {id:'tempo_s2', name:'Tempo (Sem.2)', min:295, max:305, color:'#E8551D'},
-  {id:'tempo_s3', name:'Tempo (Sem.3 final)', min:290, max:300, color:'#E8551D'},
-  {id:'moderado_s3', name:'Moderado (Sem.3 transição)', min:315, max:335, color:'#4c8bf5'},
-  {id:'prova_km1', name:'Prova - Km 1 (contenção)', min:292, max:295, color:'#F2B705'},
-  {id:'prova_km2', name:'Prova - Km 2', min:288, max:290, color:'#F2B705'},
-  {id:'prova_km3_4', name:'Prova - Km 3-4', min:287, max:290, color:'#F2B705'},
-  {id:'prova_km5', name:'Prova - Km 5 (empurrar)', min:275, max:285, color:'#d43f3f'},
   {id:'facil_f1', name:'Fácil (Rumo ao Sub-22 · Fase 1)', min:350, max:380, color:'#4C8BF5'},
   {id:'moderado_f1', name:'Moderado (Fase 1 · Fartlek)', min:315, max:340, color:'#4c8bf5'},
   {id:'tempo_f1_s3', name:'Tempo (Fase 1 · Sem.3)', min:300, max:310, color:'#E8551D'},
@@ -474,8 +463,15 @@ var DEFAULT_ZONES = [
   {id:'limiar_f2_s7_tempo', name:'Tempo (Fase 2 · Sem.7)', min:288, max:292, color:'#E8551D'},
   {id:'limiar_f2_s8_int', name:'Limiar 1,2 km (Fase 2 · Sem.8)', min:287, max:292, color:'#E8551D'},
   {id:'limiar_f2_s8_tempo', name:'Tempo (Fase 2 · Sem.8)', min:285, max:290, color:'#E8551D'},
-  {id:'teste_5k_s9', name:'Teste 5 km (Sem.9)', min:270, max:290, color:'#F2B705'}
+  {id:'teste_5k_s9', name:'Teste 5 km (Sem.9)', min:273, max:285, color:'#F2B705'},
+  {id:'vo2_f3', name:'VO2 / tiros longos (Fase 3)', min:264, max:272, color:'#D9232D'},
+  {id:'prova_f3', name:'Ritmo de prova atual (Fase 3)', min:270, max:276, color:'#F2B705'},
+  {id:'meta_f3', name:'Ritmo meta sub-22 (Fase 3/4)', min:264, max:270, color:'#F2B705'},
+  {id:'tempo_f3', name:'Tempo (Fase 3)', min:282, max:288, color:'#E8551D'},
+  {id:'afia_f4', name:'Tiros curtos 400 m (Fase 4)', min:255, max:262, color:'#D9232D'},
+  {id:'teste_final', name:'Teste final 5 km (Sem.17)', min:264, max:276, color:'#F2B705'}
 ];
+var OBSOLETE_ZONE_IDS = ['facil','tempo','intervalado','alvo','intervalado_s2','intervalado_s3','intervalado_s4','tempo_s2','tempo_s3','moderado_s3','prova_km1','prova_km2','prova_km3_4','prova_km5'];
 function defaultWorkouts(){
   return [
     {id:'w19', name:'Sub-22 · Sem.1 · Treino A (Fácil 25min)', blocks:[
@@ -655,6 +651,162 @@ function defaultWorkouts(){
     {id:'w54', name:'Sub-22 · Sem.9 · Treino D (TESTE 5km)', blocks:[
       {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
       {label:'Teste 5 km', type:'distance', value:5000, zoneId:'teste_5k_s9'}
+    ]},
+    {id:'w55', name:'Sub-22 · Sem.10 · Treino A (Regenerativo fácil leve 20min)', blocks:[      {label:'Corrida fácil leve', type:'time', value:1200, zoneId:'facil_f2'}
+    ]},
+    {id:'w56', name:'Sub-22 · Sem.10 · Treino B (Regenerativo fácil 25min)', blocks:[      {label:'Corrida fácil', type:'time', value:1500, zoneId:'facil_f2'}
+    ]},
+    {id:'w57', name:'Sub-22 · Sem.10 · Treino C (Fácil leve 20min, ou descanso)', blocks:[      {label:'Corrida fácil leve', type:'time', value:1200, zoneId:'facil_f2'}
+    ]},
+    {id:'w58', name:'Sub-22 · Sem.10 · Treino D (Longão 40min fácil)', blocks:[      {label:'Longão fácil', type:'time', value:2400, zoneId:'facil_f2'}
+    ]},
+    {id:'w59', name:'Sub-22 · Sem.11 · Treino A (VO2 5x800m)', blocks:[      {label:'Aquecimento + strides', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 1', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 2', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 3', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 4', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 4', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 5', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Desaquecimento', type:'time', value:300, zoneId:'facil_f2'}
+    ]},
+    {id:'w60', name:'Sub-22 · Sem.11 · Treino B (Fácil 25min)', blocks:[      {label:'Corrida fácil', type:'time', value:1500, zoneId:'facil_f2'}
+    ]},
+    {id:'w61', name:'Sub-22 · Sem.11 · Treino C (Prova 3x1km)', blocks:[      {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:1000, zoneId:'prova_f3'},
+      {label:'Recuperação 1', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:1000, zoneId:'prova_f3'},
+      {label:'Recuperação 2', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:1000, zoneId:'prova_f3'},
+      {label:'Desaquecimento', type:'time', value:600, zoneId:'facil_f2'}
+    ]},
+    {id:'w62', name:'Sub-22 · Sem.11 · Treino D (Longão 55min)', blocks:[      {label:'Longão fácil', type:'time', value:3300, zoneId:'facil_f2'}
+    ]},
+    {id:'w63', name:'Sub-22 · Sem.12 · Treino A (VO2 6x800m)', blocks:[      {label:'Aquecimento + strides', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 1', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 2', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 3', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 4', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 4', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 5', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Recuperação 5', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 6', type:'distance', value:800, zoneId:'vo2_f3'},
+      {label:'Desaquecimento', type:'time', value:300, zoneId:'facil_f2'}
+    ]},
+    {id:'w64', name:'Sub-22 · Sem.12 · Treino B (Fácil 28min)', blocks:[      {label:'Corrida fácil', type:'time', value:1680, zoneId:'facil_f2'}
+    ]},
+    {id:'w65', name:'Sub-22 · Sem.12 · Treino C (Tempo 22min)', blocks:[      {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tempo contínuo', type:'time', value:1320, zoneId:'tempo_f3'},
+      {label:'Desaquecimento', type:'time', value:600, zoneId:'facil_f2'}
+    ]},
+    {id:'w66', name:'Sub-22 · Sem.12 · Treino D (Longão 58min, final moderado)', blocks:[      {label:'Longão fácil', type:'time', value:2880, zoneId:'facil_f2'},
+      {label:'Final moderado', type:'time', value:600, zoneId:'moderado_f1'}
+    ]},
+    {id:'w67', name:'Sub-22 · Sem.13 · Treino A (VO2 5x1km)', blocks:[      {label:'Aquecimento + strides', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:1000, zoneId:'vo2_f3'},
+      {label:'Recuperação 1', type:'time', value:150, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:1000, zoneId:'vo2_f3'},
+      {label:'Recuperação 2', type:'time', value:150, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:1000, zoneId:'vo2_f3'},
+      {label:'Recuperação 3', type:'time', value:150, zoneId:'recuperacao'},
+      {label:'Tiro 4', type:'distance', value:1000, zoneId:'vo2_f3'},
+      {label:'Recuperação 4', type:'time', value:150, zoneId:'recuperacao'},
+      {label:'Tiro 5', type:'distance', value:1000, zoneId:'vo2_f3'},
+      {label:'Desaquecimento', type:'time', value:300, zoneId:'facil_f2'}
+    ]},
+    {id:'w68', name:'Sub-22 · Sem.13 · Treino B (Fácil 25min)', blocks:[      {label:'Corrida fácil', type:'time', value:1500, zoneId:'facil_f2'}
+    ]},
+    {id:'w69', name:'Sub-22 · Sem.13 · Treino C (Prova 2x2km)', blocks:[      {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Bloco 1', type:'distance', value:2000, zoneId:'prova_f3'},
+      {label:'Recuperação', type:'time', value:180, zoneId:'recuperacao'},
+      {label:'Bloco 2', type:'distance', value:2000, zoneId:'prova_f3'},
+      {label:'Desaquecimento', type:'time', value:600, zoneId:'facil_f2'}
+    ]},
+    {id:'w70', name:'Sub-22 · Sem.13 · Treino D (Longão 55min)', blocks:[      {label:'Longão fácil', type:'time', value:3300, zoneId:'facil_f2'}
+    ]},
+    {id:'w71', name:'Sub-22 · Sem.14 · Treino A (Meta 4x1km)', blocks:[      {label:'Aquecimento + strides', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:1000, zoneId:'meta_f3'},
+      {label:'Recuperação 1', type:'time', value:150, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:1000, zoneId:'meta_f3'},
+      {label:'Recuperação 2', type:'time', value:150, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:1000, zoneId:'meta_f3'},
+      {label:'Recuperação 3', type:'time', value:150, zoneId:'recuperacao'},
+      {label:'Tiro 4', type:'distance', value:1000, zoneId:'meta_f3'},
+      {label:'Desaquecimento', type:'time', value:300, zoneId:'facil_f2'}
+    ]},
+    {id:'w72', name:'Sub-22 · Sem.14 · Treino B (Fácil 22min)', blocks:[      {label:'Corrida fácil', type:'time', value:1320, zoneId:'facil_f2'}
+    ]},
+    {id:'w73', name:'Sub-22 · Sem.14 · Treino C (Prova 3km contínuo)', blocks:[      {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'3 km contínuo', type:'distance', value:3000, zoneId:'prova_f3'},
+      {label:'Desaquecimento', type:'time', value:600, zoneId:'facil_f2'}
+    ]},
+    {id:'w74', name:'Sub-22 · Sem.14 · Treino D (Longão 50min)', blocks:[      {label:'Longão fácil', type:'time', value:3000, zoneId:'facil_f2'}
+    ]},
+    {id:'w75', name:'Sub-22 · Sem.15 · Treino A (Afiação 5x400m)', blocks:[      {label:'Aquecimento + strides', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 1', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 2', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 3', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 4', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 4', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 5', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Desaquecimento', type:'time', value:300, zoneId:'facil_f2'}
+    ]},
+    {id:'w76', name:'Sub-22 · Sem.15 · Treino B (Fácil 20min)', blocks:[      {label:'Corrida fácil', type:'time', value:1200, zoneId:'facil_f2'}
+    ]},
+    {id:'w77', name:'Sub-22 · Sem.15 · Treino C (Tempo 12min)', blocks:[
+      {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tempo contínuo', type:'time', value:720, zoneId:'tempo_f3'},
+      {label:'Desaquecimento', type:'time', value:600, zoneId:'facil_f2'}
+    ]},
+    {id:'w78', name:'Sub-22 · Sem.15 · Treino D (Longão 40min)', blocks:[
+      {label:'Longão fácil', type:'time', value:2400, zoneId:'facil_f2'}
+    ]},
+    {id:'w79', name:'Sub-22 · Sem.16 · Treino A (Afiação 4x400m)', blocks:[
+      {label:'Aquecimento + strides', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 1', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 2', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 3', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 4', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Desaquecimento', type:'time', value:300, zoneId:'facil_f2'}
+    ]},
+    {id:'w80', name:'Sub-22 · Sem.16 · Treino B (Fácil 18min)', blocks:[
+      {label:'Corrida fácil', type:'time', value:1080, zoneId:'facil_f2'}
+    ]},
+    {id:'w81', name:'Sub-22 · Sem.16 · Treino C (Fácil 20min + 4x20s strides)', blocks:[
+      {label:'Corrida fácil (+4x20s strides ao final, não cronometradas)', type:'time', value:1200, zoneId:'facil_f2'}
+    ]},
+    {id:'w82', name:'Sub-22 · Sem.16 · Treino D (Longão 30min)', blocks:[
+      {label:'Longão fácil', type:'time', value:1800, zoneId:'facil_f2'}
+    ]},
+    {id:'w83', name:'Sub-22 · Sem.17 · Treino A (Afiação 3x400m)', blocks:[
+      {label:'Aquecimento + strides', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Tiro 1', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 1', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 2', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Recuperação 2', type:'time', value:120, zoneId:'recuperacao'},
+      {label:'Tiro 3', type:'distance', value:400, zoneId:'afia_f4'},
+      {label:'Desaquecimento', type:'time', value:300, zoneId:'facil_f2'}
+    ]},
+    {id:'w84', name:'Sub-22 · Sem.17 · Treino B (Fácil 15–20min + strides)', blocks:[
+      {label:'Corrida fácil (+4x20s strides ao final, não cronometradas)', type:'time', value:1080, zoneId:'facil_f2'}
+    ]},
+    {id:'w85', name:'Sub-22 · Sem.17 · Treino C (Fácil muito leve 15min, ou descanso)', blocks:[
+      {label:'Corrida fácil muito leve', type:'time', value:900, zoneId:'facil_f2'}
+    ]},
+    {id:'w86', name:'Sub-22 · Sem.17 · Treino D (TESTE FINAL 5km)', blocks:[
+      {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Teste final 5 km', type:'distance', value:5000, zoneId:'teste_final'}
     ]}
   ];
 }
@@ -674,8 +826,8 @@ function mergeDefaults(existing, defaults, idKey){
 async function loadConfig(){
   var z = await storeGet('config:zones');
   var zMerged = mergeDefaults(z || [], DEFAULT_ZONES, 'id');
-  if(!z || zMerged.length !== z.length){ await storeSetRetry('config:zones', zMerged); }
-  STATE.zones = zMerged;
+  // Atualiza a faixa do teste de 5 km (4:30–4:50 -> 4:33–4:45) só se ainda estiver no valor antigo (não sobrescreve edição sua)
+  zMerged.forEach(function(zz){ if(zz.id === 'teste_5k_s9' && zz.min === 270 && zz.max === 290){ zz.min = 273; zz.max = 285; } });
 
   var w = await storeGet('config:workouts');
   // Plano antigo de 6 semanas (w1–w18, nomes "Semana N · ...") foi retirado do app.
@@ -687,6 +839,13 @@ async function loadConfig(){
   var purged = !!w && wClean.length !== w.length;
   var wMerged = mergeDefaults(wClean, defaultWorkouts(), 'id');
   if(!w || purged || wMerged.length !== w.length){ await storeSetRetry('config:workouts', wMerged); }
+  // Faixas do plano antigo (6 semanas) que nenhum treino atual usa: saem da lista de Zonas.
+  // Só são removidas se nenhum treino guardado (inclusive criado por você) as referenciar.
+  var usedZ = {};
+  wMerged.forEach(function(x){ (x.blocks||[]).forEach(function(b){ usedZ[b.zoneId] = true; }); });
+  var zClean = zMerged.filter(function(zz){ return !(OBSOLETE_ZONE_IDS.indexOf(zz.id) >= 0 && !usedZ[zz.id]); });
+  if(!z || zClean.length !== z.length){ await storeSetRetry('config:zones', zClean); }
+  STATE.zones = zClean;
   // Exibição: treinos da fase atual (Sub-22) primeiro, plano antigo depois
   var novos = wMerged.filter(function(x){ return x.name.indexOf('Sub-22') === 0; });
   var antigos = wMerged.filter(function(x){ return x.name.indexOf('Sub-22') !== 0; });
@@ -1076,7 +1235,34 @@ function closeRunScreenOnly(){ disarmAutoLock(); document.getElementById('runScr
 
 function currentBlock(){ return RUN.workout.blocks[RUN.blockIndex]; }
 
+// App nativo (Capacitor): GPS em segundo plano por serviço em primeiro plano.
+function isNativeApp(){ try{ return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); }catch(e){ return false; } }
+var nativeWatcherId = null;
+function nativePlugin(name){ try{ return window.Capacitor.registerPlugin(name); }catch(e){ return null; } }
+function startNativeGeolocation(){
+  var BG = nativePlugin('BackgroundGeolocation');
+  if(!BG){ return false; }
+  // Android 13+: pede permissão de notificação (necessária para o aviso "treino em andamento" do serviço de GPS)
+  try{ var LN = nativePlugin('LocalNotifications'); if(LN) LN.requestPermissions(); }catch(e){}
+  BG.addWatcher({
+    backgroundTitle: 'Ritmo Alerta — treino em andamento',
+    backgroundMessage: 'Medindo ritmo e distância pelo GPS',
+    requestPermissions: true,
+    stale: false,
+    distanceFilter: 0
+  }, function(loc, err){
+    if(err){
+      if(RUN) RUN.gpsError = (err.code === 'NOT_AUTHORIZED') ? 'Permissão de localização negada.' : (err.message || 'Erro de GPS');
+      toast('Erro de GPS: ' + (RUN && RUN.gpsError));
+      return;
+    }
+    if(!loc) return;
+    onPosition({ timestamp: loc.time || Date.now(), coords: { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, speed: (typeof loc.speed === 'number') ? loc.speed : null } });
+  }).then(function(id){ nativeWatcherId = id; });
+  return true;
+}
 function startGeolocation(){
+  if(isNativeApp() && startNativeGeolocation()) return;
   if(!('geolocation' in navigator)){
     if(RUN) RUN.gpsError = 'Geolocalização não disponível neste navegador/ambiente.';
     toast('GPS não disponível neste dispositivo/navegador');
@@ -1089,8 +1275,24 @@ function startGeolocation(){
     toast('Erro de GPS: '+(msgs[err.code]||err.message));
   }, { enableHighAccuracy:true, maximumAge:1000, timeout:15000 });
 }
-function stopGeolocation(){ if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; } }
-
+function stopGeolocation(){
+  if(nativeWatcherId != null){ try{ nativePlugin('BackgroundGeolocation').removeWatcher({ id: nativeWatcherId }); }catch(e){} nativeWatcherId = null; }
+  if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; }
+}
+// Salvar/enviar arquivo: no navegador baixa; no app nativo abre o menu "Compartilhar".
+async function saveFile(name, text){
+  if(isNativeApp()){
+    var FS = nativePlugin('Filesystem'), SH = nativePlugin('Share');
+    await FS.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+    var u = await FS.getUri({ path: name, directory: 'CACHE' });
+    await SH.share({ title: name, url: u.uri, dialogTitle: 'Enviar ' + name });
+    return;
+  }
+  var blob = new Blob([text], {type:'application/json'});
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
 
 /* ---- bloqueio de toque (telefone no bolso com a tela ligada) ---- */
 var LOCK_IDLE_MS = 8000, lockIdleTimer = null, lockHoldTimer = null;
@@ -1182,16 +1384,13 @@ function onPosition(pos){
   if(dtA <= 0 || d/dtA > 8){ RUN.anchor = pt; return; } // salto implausível (>~29 km/h)
   var thr = Math.max(2, acc * 0.5);
   if(d < thr){
-    // parado / dentro do ruído: não soma, mas o ritmo atual cai para "parado"
-    RUN.speedEMA = (RUN.speedEMA == null) ? 0 : (0.7*RUN.speedEMA);
-    RUN.lastSpeedAt = Date.now();
-    pushDistHist(pt.t, RUN.totalDistance);
+    // dentro do ruído: não soma e NÃO derruba o ritmo (sob prédios/árvores o ruído de 10-12 m
+    // parecia "parada" e o ritmo caía falsamente). Parada real = sem avanço por >8 s (ver currentPace).
     return;
   }
-  var step = d, instSpeed = d/dtA;
+  var step = d;
   RUN.anchor = pt;
   pushDistHist(pt.t, RUN.totalDistance + step);
-  RUN.speedEMA = (RUN.speedEMA == null) ? instSpeed : (0.6*RUN.speedEMA + 0.4*instSpeed);
   RUN.lastSpeedAt = Date.now();
   RUN.totalDistance += step;
   RUN.blockDistance += step;
@@ -1234,8 +1433,11 @@ function windowPace(Wsec){
 function isShortBlock(b){ return !!b && ((b.type==='time' && b.value<=180) || (b.type==='distance' && b.value<=400)); }
 function currentPace(){
   var blk = RUN.workout && RUN.workout.blocks[RUN.blockIndex];
-  if(isShortBlock(blk) && RUN.distHist && RUN.distHist.length >= 2 && RUN.lastSpeedAt && (Date.now() - RUN.lastSpeedAt) < 8000){
-    var W = Math.min(20, Math.max(8, RUN.blockTimeSec)) * 1000;
+  // Ritmo = média dos últimos W s pela distância acumulada nos instantes em que a posição avançou
+  // (janela em TEMPO, não por nº de fixes: recupera rápido após lacunas de GPS).
+  if(RUN.distHist && RUN.distHist.length >= 2 && RUN.lastSpeedAt && (Date.now() - RUN.lastSpeedAt) < 8000){
+    var W = (isShortBlock(blk) ? 12 : 15) * 1000;
+    if(RUN.blockTimeSec != null) W = Math.min(W, Math.max(8000, RUN.blockTimeSec*1000));
     var h = RUN.distHist, last = h[h.length-1], ref = h[0];
     for(var q = h.length - 1; q >= 0; q--){ if(last.t - h[q].t >= W){ ref = h[q]; break; } }
     var dts = (last.t - ref.t) / 1000;
@@ -1244,11 +1446,6 @@ function currentPace(){
       if(v < 0.8) return null;
       return 1000 / v;
     }
-  }
-  // Ritmo instantâneo a partir da velocidade suavizada (menos sujeito a ruído).
-  if(RUN.speedEMA != null && RUN.lastSpeedAt && (Date.now() - RUN.lastSpeedAt) < 8000){
-    if(RUN.speedEMA < 0.8) return null;           // praticamente parado
-    return 1000 / RUN.speedEMA;                    // seg/km
   }
   if(RUN.points.length<2) return null;
   var now = RUN.points[RUN.points.length-1];
@@ -1565,7 +1762,7 @@ function togglePause(){
   RUN.paused = !RUN.paused;
   // Ao retomar, descarta a âncora de distância: o que foi percorrido durante a pausa não conta
   // (antes, o 1º ponto após "Retomar" somava em linha reta todo o trecho da pausa, sem o tempo).
-  if(!RUN.paused){ RUN.anchor = null; RUN.speedEMA = null; } else { RUN.pausePts = []; }
+  if(!RUN.paused){ RUN.anchor = null; RUN.speedEMA = null; RUN.distHist = []; } else { RUN.pausePts = []; }
   document.getElementById('btnPause').textContent = RUN.paused ? 'Retomar' : 'Pausar';
   toast(RUN.paused ? 'Pausado' : 'Retomado');
 }
@@ -1612,7 +1809,7 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-11-09a', date: RUN.startedAt, workoutName: RUN.workout.name,
+  await storeSet('trace:last', { appVersion: '2026-12-04c', date: RUN.startedAt, workoutName: RUN.workout.name,
     appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
@@ -1800,13 +1997,38 @@ async function exportTrace(){
   var t = await storeGet('trace:last');
   if(!t || !t.points || !t.points.length){ toast('Nenhuma trilha guardada ainda — faça uma corrida com o app'); return; }
   try{
-    var blob = new Blob([JSON.stringify(t)], {type:'application/json'});
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'trilha-gps-' + String(t.date).slice(0,10) + '.json';
-    document.body.appendChild(a); a.click(); a.remove();
-    toast('Trilha baixada ('+t.points.length+' pontos)');
-  }catch(e){ toast('Não consegui baixar a trilha'); }
+    await saveFile('trilha-gps-' + String(t.date).slice(0,10) + '.json', JSON.stringify(t));
+    toast('Trilha pronta ('+t.points.length+' pontos)');
+  }catch(e){ toast('Não consegui exportar a trilha'); }
+}
+// Backup completo (histórico, treinos, zonas): leva tudo do navegador para o app nativo ou guarda uma cópia.
+async function exportBackup(){
+  var data = {};
+  try{
+    for(var i=0;i<localStorage.length;i++){
+      var k = localStorage.key(i);
+      if(k && k.indexOf(STORAGE_PREFIX)===0){ data[k] = localStorage.getItem(k); }
+    }
+    var n = Object.keys(data).length;
+    if(!n){ toast('Nada para exportar ainda'); return; }
+    await saveFile('ritmo-alerta-backup-' + new Date().toISOString().slice(0,10) + '.json', JSON.stringify({ app:'ritmo-alerta', version:1, savedAt:new Date().toISOString(), items:data }));
+    toast('Backup pronto (' + n + ' itens)');
+  }catch(e){ toast('Não consegui gerar o backup'); }
+}
+function importBackup(){
+  var inp = document.getElementById('backupFile'); if(inp){ inp.value=''; inp.click(); }
+}
+async function onBackupFile(ev){
+  var f = ev.target.files && ev.target.files[0]; if(!f) return;
+  try{
+    var j = JSON.parse(await f.text());
+    if(!j || j.app !== 'ritmo-alerta' || !j.items){ toast('Arquivo não é um backup do Ritmo Alerta'); return; }
+    var keys = Object.keys(j.items).filter(function(k){ return k.indexOf(STORAGE_PREFIX)===0; });
+    if(!confirm('Importar ' + keys.length + ' itens? Itens com o mesmo nome neste aparelho serão substituídos.')) return;
+    keys.forEach(function(k){ localStorage.setItem(k, j.items[k]); });
+    toast('Backup importado. Reabrindo…');
+    setTimeout(function(){ location.reload(); }, 800);
+  }catch(e){ toast('Não consegui ler o backup'); }
 }
 async function importSem1(){
   if(!confirm('Importar A (05/10), B (06/10) e D (08/10) da Semana 1, com os dados do Runkeeper?')) return;
