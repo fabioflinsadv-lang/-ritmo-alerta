@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-04c</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-04d</span></div>
 </div>
 
 <div class="container">
@@ -1236,6 +1236,64 @@ function closeRunScreenOnly(){ disarmAutoLock(); document.getElementById('runScr
 function currentBlock(){ return RUN.workout.blocks[RUN.blockIndex]; }
 
 // App nativo (Capacitor): GPS em segundo plano por serviço em primeiro plano.
+/* ---- ambiente do treino: bateria (início/fim) e clima (início) ---- */
+function withTimeout(promise, ms){
+  return Promise.race([promise, new Promise(function(res){ setTimeout(function(){ res(null); }, ms); })]);
+}
+async function readBattery(){
+  try{
+    var D = isNativeApp() ? nativePlugin('Device') : null;
+    if(D && D.getBatteryInfo){
+      var b = await withTimeout(D.getBatteryInfo(), 2500);
+      if(b && typeof b.batteryLevel === 'number' && b.batteryLevel >= 0)
+        return { level: Math.round(b.batteryLevel*100), charging: !!b.isCharging, t: Date.now() };
+    }
+  }catch(e){}
+  try{
+    if(navigator.getBattery){
+      var bb = await withTimeout(navigator.getBattery(), 2500);
+      if(bb) return { level: Math.round(bb.level*100), charging: !!bb.charging, t: Date.now() };
+    }
+  }catch(e){}
+  return null;
+}
+async function fetchWeather(lat, lng){
+  try{
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var tm = setTimeout(function(){ try{ if(ctl) ctl.abort(); }catch(e){} }, 6000);
+    var r = await fetch('https://api.open-meteo.com/v1/forecast?latitude='+lat.toFixed(4)+'&longitude='+lng.toFixed(4)+
+      '&current=temperature_2m,relative_humidity_2m,apparent_temperature&timezone=auto', ctl ? { signal: ctl.signal } : undefined);
+    clearTimeout(tm);
+    var j = await r.json();
+    var c = j && j.current;
+    if(!c || typeof c.temperature_2m !== 'number') return null;
+    return { tempC: c.temperature_2m, apparentC: c.apparent_temperature, humidity: c.relative_humidity_2m, source: 'open-meteo' };
+  }catch(e){ return null; }
+}
+function envText(env){
+  if(!env) return '';
+  var parts = [];
+  var b0 = env.batt0, b1 = env.batt1;
+  if(b0 && b1){
+    var drop = b0.level - b1.level;
+    var hrs = (b1.t - b0.t) / 3600000;
+    var txt = 'Bateria: '+b0.level+'% → '+b1.level+'% ('+(drop>0?'−':'+')+Math.abs(drop)+' pt';
+    if(hrs >= 0.25 && drop > 0) txt += ', ≈ '+(drop/hrs).toFixed(1).replace('.',',')+' pt/h';
+    txt += ')';
+    if(b0.charging || b1.charging) txt += ' · estava carregando, desconsiderar';
+    parts.push(txt);
+  } else if(b0){
+    parts.push('Bateria no início: '+b0.level+'%');
+  }
+  var w = env.weather;
+  if(w){
+    parts.push('Clima: '+Math.round(w.tempC)+' °C'+(typeof w.apparentC==='number' ? ' (sensação '+Math.round(w.apparentC)+' °C)' : '')+
+      (typeof w.humidity==='number' ? ', umidade '+Math.round(w.humidity)+'%' : ''));
+  } else if(env.weatherTried){
+    parts.push('Clima: indisponível (sem internet no início)');
+  }
+  return parts.join(' · ');
+}
 function isNativeApp(){ try{ return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); }catch(e){ return false; } }
 var nativeWatcherId = null;
 function nativePlugin(name){ try{ return window.Capacitor.registerPlugin(name); }catch(e){ return null; } }
@@ -1354,6 +1412,7 @@ function onPosition(pos){
   var c = pos.coords;
   RUN.lastAccuracy = (typeof c.accuracy === 'number') ? c.accuracy : null;
   RUN.lastFixAt = Date.now();
+  if(typeof c.latitude === 'number' && typeof c.longitude === 'number'){ RUN.lastLat = c.latitude; RUN.lastLng = c.longitude; }
   // trilha bruta (t, lat, lng, precisão, velocidade) — usada só para calibrar o cálculo de distância
   var lastTr = RUN.trace.length ? RUN.trace[RUN.trace.length-1][0] : 0;
   if(RUN.trace.length < 6000 && ((pos.timestamp||Date.now()) - lastTr >= 1000)){
@@ -1407,6 +1466,12 @@ function endWarmup(gpsOk){
   RUN.warmup = false;
   RUN.points = []; RUN.trace = []; RUN.speedEMA = null; RUN.anchor = null; RUN.distHist = [];
   RUN.startedAt = new Date().toISOString();
+  var runRef = RUN;
+  readBattery().then(function(b){ if(RUN === runRef) runRef.batt0 = b; });
+  if(typeof RUN.lastLat === 'number'){
+    RUN.weatherTried = true;
+    fetchWeather(RUN.lastLat, RUN.lastLng).then(function(w){ if(w) runRef.weather = w; });
+  }
   vibrate([150,80,150]);
   try{ alertOk(); }catch(e){}
   toast(gpsOk ? 'GPS pronto — pode correr! O treino começou agora.' : 'GPS ainda impreciso, mas o treino começou agora.');
@@ -1797,9 +1862,12 @@ async function finishRun(){
   if(remM >= 50 && remT > 0){
     RUN.splits.push({ km: RUN.splits.length + 1, distM: Math.round(remM), timeSec: remT });
   }
+  var batt1 = await readBattery();
+  var env = { batt0: RUN.batt0 || null, batt1: batt1, weather: RUN.weather || null, weatherTried: !!RUN.weatherTried };
   var session = {
     date: RUN.startedAt,
     workoutName: RUN.workout.name,
+    env: env,
     totalTimeSec: RUN.totalTimeSec,
     totalDistanceM: Math.round(RUN.totalDistance),
     blocks: RUN.log,
@@ -1809,8 +1877,8 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-12-04c', date: RUN.startedAt, workoutName: RUN.workout.name,
-    appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, splits: RUN.splits, points: RUN.trace });
+  await storeSet('trace:last', { appVersion: '2026-12-04d', date: RUN.startedAt, workoutName: RUN.workout.name,
+    appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
   closeRunScreenOnly();
@@ -2096,6 +2164,7 @@ async function renderHistory(){
       '<div class="date">'+s.workoutName+'</div>'+
       '<div class="meta">'+dateStr+' · '+fmtKm(s.totalDistanceM)+'km · '+secToClock(s.totalTimeSec)+' · ~'+sessionKcal(s.totalDistanceM)+' kcal</div>'+
       '<div id="sessionDetail'+idx+'" style="display:none; margin-top:8px;">'+blocksHtml+
+        (s.env && envText(s.env) ? '<div style="font-size:12px; margin:10px 0 2px; color:var(--muted)">'+envText(s.env)+'</div>' : '')+
         '<div style="font-size:12px; margin:10px 0 2px;"><b>Calorias (estimativa):</b> ~'+sessionKcal(s.totalDistanceM)+' kcal <span style="color:var(--muted)">· '+WEIGHT_KG+' kg, ±10–15%</span></div>'+buildAnalysisHtml(s)+
         '<button class="btn btn-sm btn-danger" style="margin-top:8px" onclick="event.stopPropagation(); deleteSession(\''+s.date+'\')">Excluir esta sessão</button></div>'+
     '</div>';
