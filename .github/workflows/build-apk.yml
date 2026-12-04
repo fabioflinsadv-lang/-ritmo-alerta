@@ -40,6 +40,7 @@ jobs:
               "@capacitor/filesystem": "^7.0.0",
               "@capacitor/share": "^7.0.0",
               "@capacitor/local-notifications": "^7.0.0",
+              "@capacitor/device": "^7.0.0",
               "@capacitor-community/background-geolocation": "^1.2.0"
             }
           }
@@ -90,6 +91,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp native/android/app/build/outputs/apk/debug/app-debug.apk ritmo-alerta-nativo.apk
-          gh release create "apk-${{ github.run_number }}" ritmo-alerta-nativo.apk \
-            --title "Ritmo Alerta nativo (build ${{ github.run_number }})" \
-            --notes "APK de teste. Instale no Android permitindo 'fontes desconhecidas'."
+          gh release create "apk-${{
