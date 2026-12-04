@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-04d</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-04e</span></div>
 </div>
 
 <div class="container">
@@ -1877,7 +1877,7 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-12-04d', date: RUN.startedAt, workoutName: RUN.workout.name,
+  await storeSet('trace:last', { appVersion: '2026-12-04e', date: RUN.startedAt, workoutName: RUN.workout.name,
     appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
@@ -2249,6 +2249,18 @@ if('serviceWorker' in navigator){
     });
   });
 }
+</script>
+<script>
+/* app nativo: nome e cabeçalho próprios, para não confundir com o PWA */
+(function(){
+  try{
+    if(typeof isNativeApp === 'function' && isNativeApp()){
+      var h = document.querySelector('.app-header h1');
+      if(h) h.textContent = 'RUNN, FOREST!';
+      document.title = 'RUNN, FOREST!';
+    }
+  }catch(e){}
+})();
 </script>
 </body>
 </html>
