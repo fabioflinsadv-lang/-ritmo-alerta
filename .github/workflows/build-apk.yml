@@ -49,7 +49,7 @@ jobs:
             "appId": "br.com.fabio.ritmoalerta.nativo",
             "appName": "Ritmo Alerta Nativo",
             "webDir": "www",
-            "android": { "useLegacyBridge": true }
+            "android": { "useLegacyBridge": true, "adjustMarginsForEdgeToEdge": "force" }
           }
           JSON
           npm install
