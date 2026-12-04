@@ -91,4 +91,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp native/android/app/build/outputs/apk/debug/app-debug.apk ritmo-alerta-nativo.apk
-          gh release create "apk-${{
+          gh release create "apk-$GITHUB_RUN_NUMBER" ritmo-alerta-nativo.apk \
+            --title "Ritmo Alerta nativo (build $GITHUB_RUN_NUMBER)" \
+            --notes "APK de teste. Instale no Android permitindo 'fontes desconhecidas'."
