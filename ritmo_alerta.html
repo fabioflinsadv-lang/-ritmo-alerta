@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-04e</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-04g</span></div>
 </div>
 
 <div class="container">
@@ -1143,10 +1143,32 @@ function beep(freq, dur, type, delay){
     }catch(e){}
   }, delay);
 }
-function alertFast(){ beep(1000,110,'square',0); beep(1000,110,'square',180); }
-function alertSlow(){ beep(240,420,'sine',0); }
-function alertOk(){ beep(700,140,'sine',0); }
-function alertTransition(){ beep(600,90,'triangle',0); beep(800,90,'triangle',130); beep(1000,120,'triangle',260); }
+/* ---- alertas nativos (app instalado): tocam com a tela apagada, pois não dependem do áudio do WebView ---- */
+var NA_OK = false;   // vira true quando o plugin nativo responde ao "ping"
+function nativeAlertPlugin(){ return isNativeApp() ? nativePlugin('NativeAlert') : null; }
+function nativeAlertInit(){
+  try{
+    var N = nativeAlertPlugin(); if(!N) return;
+    var pr = N.ping();
+    if(pr && pr.then) pr.then(function(r){ NA_OK = !!(r && r.ok); }, function(){ NA_OK = false; });
+  }catch(e){ NA_OK = false; }
+}
+function nativeSafe(call){
+  try{ var pr = call(); if(pr && pr.catch) pr.catch(function(){ NA_OK = false; }); return true; }
+  catch(e){ NA_OK = false; return false; }
+}
+// seq: [{f, ms, type, at}] — usa o som nativo quando disponível; senão cai no áudio do navegador
+function playSeq(seq){
+  if(NA_OK){
+    var N = nativeAlertPlugin();
+    if(N && nativeSafe(function(){ return N.play({ seq: seq.map(function(x){ return { freq:x.f, ms:x.ms, type:x.type, at:x.at||0 }; }), vol: 0.35 }); })) return;
+  }
+  seq.forEach(function(x){ beep(x.f, x.ms, x.type, x.at||0); });
+}
+function alertFast(){ playSeq([{f:1000,ms:110,type:'square',at:0},{f:1000,ms:110,type:'square',at:180}]); }
+function alertSlow(){ playSeq([{f:240,ms:420,type:'sine',at:0}]); }
+function alertOk(){ playSeq([{f:700,ms:140,type:'sine',at:0}]); }
+function alertTransition(){ playSeq([{f:600,ms:90,type:'triangle',at:0},{f:800,ms:90,type:'triangle',at:130},{f:1000,ms:120,type:'triangle',at:260}]); }
 // Cria/retoma o AudioContext de forma SÍNCRONA dentro do toque do usuário
 // (obrigatório no iOS Safari — se o primeiro som for criado dentro de um
 // setInterval/timer, o navegador pode nunca "destravar" o áudio).
@@ -1161,7 +1183,13 @@ function unlockAudio(){
     o.start(); o.stop(audioCtx.currentTime + 0.05);
   }catch(e){ console.log('unlockAudio falhou', e); }
 }
-function vibrate(pattern){ if(navigator.vibrate){ try{ navigator.vibrate(pattern); }catch(e){} } }
+function vibrate(pattern){
+  if(NA_OK){
+    var N = nativeAlertPlugin();
+    if(N && nativeSafe(function(){ return N.vibrate({ pattern: pattern }); })) return;
+  }
+  if(navigator.vibrate){ try{ navigator.vibrate(pattern); }catch(e){} }
+}
 
 function haversine(lat1, lon1, lat2, lon2){
   var R=6371000;
@@ -1187,6 +1215,7 @@ function releaseWakeLock(){
   try{ if(wakeLock){ wakeLock.release(); wakeLock = null; } }catch(e){}
 }
 document.addEventListener('visibilitychange', function(){
+  try{ if(RUN){ (RUN.diag = RUN.diag || []).push(['vis', Date.now(), document.visibilityState]); } }catch(e){}
   if(document.visibilityState === 'visible' && RUN && !RUN.paused){
     acquireWakeLock();
   }
@@ -1298,6 +1327,7 @@ function isNativeApp(){ try{ return !!(window.Capacitor && window.Capacitor.isNa
 var nativeWatcherId = null;
 function nativePlugin(name){ try{ return window.Capacitor.registerPlugin(name); }catch(e){ return null; } }
 function startNativeGeolocation(){
+  nativeAlertInit();
   var BG = nativePlugin('BackgroundGeolocation');
   if(!BG){ return false; }
   // Android 13+: pede permissão de notificação (necessária para o aviso "treino em andamento" do serviço de GPS)
@@ -1338,18 +1368,56 @@ function stopGeolocation(){
   if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; }
 }
 // Salvar/enviar arquivo: no navegador baixa; no app nativo abre o menu "Compartilhar".
+function errMsg(e){ try{ return String((e && (e.message || e.errorMessage || e.code)) || e); }catch(x){ return 'erro'; } }
+function showExportBox(name, text, why){
+  var old = document.getElementById('exportBox'); if(old) old.remove();
+  var box = document.createElement('div'); box.id = 'exportBox';
+  box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.92);color:#eee;padding:56px 14px 14px;display:flex;flex-direction:column;gap:10px;font:14px system-ui,sans-serif';
+  var h = document.createElement('div'); h.style.cssText='font-weight:700;font-size:16px';
+  h.textContent = 'Não consegui abrir o menu de compartilhar';
+  var d = document.createElement('div'); d.style.cssText='font-size:12px;color:#aaa;word-break:break-word';
+  d.textContent = 'Arquivo: ' + name + ' (' + Math.round(text.length/1024) + ' KB). Motivo: ' + (why || 'desconhecido') + '. Toque em "Copiar tudo" e cole numa conversa (por exemplo, "Mensagens para mim" no WhatsApp) ou num e-mail.';
+  var ta = document.createElement('textarea'); ta.readOnly = true; ta.value = text;
+  ta.style.cssText='flex:1;min-height:120px;background:#111;color:#9f9;border:1px solid #333;border-radius:8px;font:11px monospace;padding:8px';
+  var row = document.createElement('div'); row.style.cssText='display:flex;gap:10px';
+  function mk(label, fn){ var b=document.createElement('button'); b.textContent=label; b.style.cssText='flex:1;padding:14px;border-radius:10px;border:0;font-weight:700;font-size:15px;background:#333;color:#fff'; b.onclick=fn; return b; }
+  var msg = document.createElement('div'); msg.style.cssText='font-size:12px;color:#8f8;min-height:16px';
+  row.appendChild(mk('Copiar tudo', async function(){
+    var ok = false;
+    try{ await navigator.clipboard.writeText(text); ok = true; }catch(e){}
+    if(!ok){ try{ ta.focus(); ta.select(); ta.setSelectionRange(0, text.length); ok = document.execCommand('copy'); }catch(e){} }
+    msg.textContent = ok ? 'Copiado (' + Math.round(text.length/1024) + ' KB). Agora cole na conversa.' : 'Não consegui copiar sozinho. Toque e segure no texto, escolha "Selecionar tudo" e "Copiar".';
+  }));
+  row.appendChild(mk('Fechar', function(){ box.remove(); }));
+  box.appendChild(h); box.appendChild(d); box.appendChild(ta); box.appendChild(msg); box.appendChild(row);
+  document.body.appendChild(box);
+}
+// Salvar/enviar arquivo: no navegador baixa; no app nativo abre o menu "Compartilhar".
+// Retorna 'shared' (ok), 'cancel' (usuário fechou o menu) ou 'box' (caixa de cópia, se o compartilhamento falhar).
 async function saveFile(name, text){
-  if(isNativeApp()){
-    var FS = nativePlugin('Filesystem'), SH = nativePlugin('Share');
-    await FS.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
-    var u = await FS.getUri({ path: name, directory: 'CACHE' });
-    await SH.share({ title: name, url: u.uri, dialogTitle: 'Enviar ' + name });
-    return;
+  if(!isNativeApp()){
+    var blob = new Blob([text], {type:'application/json'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    return 'shared';
   }
-  var blob = new Blob([text], {type:'application/json'});
-  var a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
+  var FS = nativePlugin('Filesystem'), SH = nativePlugin('Share'), errs = [];
+  function isCancel(e){ return /cancel/i.test(errMsg(e)); }
+  try{
+    var w = await FS.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+    var uri = w && w.uri;
+    if(!uri){ var g = await FS.getUri({ path: name, directory: 'CACHE' }); uri = g.uri; }
+    try{ await SH.share({ title: name, files: [uri], dialogTitle: 'Enviar ' + name }); return 'shared'; }
+    catch(e1){
+      if(isCancel(e1)) return 'cancel';
+      errs.push('share(files): ' + errMsg(e1));
+      try{ await SH.share({ title: name, url: uri, dialogTitle: 'Enviar ' + name }); return 'shared'; }
+      catch(e2){ if(isCancel(e2)) return 'cancel'; errs.push('share(url): ' + errMsg(e2)); }
+    }
+  }catch(e0){ errs.push('gravar: ' + errMsg(e0)); }
+  showExportBox(name, text, errs.join(' | '));
+  return 'box';
 }
 
 /* ---- bloqueio de toque (telefone no bolso com a tela ligada) ---- */
@@ -1418,7 +1486,8 @@ function onPosition(pos){
   if(RUN.trace.length < 6000 && ((pos.timestamp||Date.now()) - lastTr >= 1000)){
     RUN.trace.push([pos.timestamp||Date.now(), Math.round(c.latitude*1e6)/1e6, Math.round(c.longitude*1e6)/1e6,
       (typeof c.accuracy==='number' ? Math.round(c.accuracy*10)/10 : null),
-      (typeof c.speed==='number' && !isNaN(c.speed) ? Math.round(c.speed*100)/100 : null)]);
+      (typeof c.speed==='number' && !isNaN(c.speed) ? Math.round(c.speed*100)/100 : null),
+      Math.max(0, Math.round((Date.now() - (pos.timestamp||Date.now()))/1000))]);   // 6º campo = atraso (s) entre o fix e o seu processamento
   }
   // Aquecimento do GPS: o primeiro sinal costuma ser impreciso e melhora aos poucos.
   // Enquanto não estabilizar (precisão <= 20 m em 3 leituras seguidas), nada é contado.
@@ -1538,6 +1607,7 @@ function stopTicker(){ if(tickTimer){ clearInterval(tickTimer); tickTimer=null; 
 function tick(){
   if(!RUN){ return; }
   if(RUN.paused){ RUN.lastTickMs = null; return; }
+  try{ var nowT = Date.now(); if(RUN.diagTickAt && nowT - RUN.diagTickAt > 2500){ (RUN.diag = RUN.diag || []).push(['tickgap', nowT, nowT - RUN.diagTickAt]); } RUN.diagTickAt = nowT; }catch(e){}
   if(RUN.warmup){
     RUN.lastTickMs = null;
     // sem sinal bom em 90 s: começa mesmo assim, para não prender você na largada
@@ -1773,7 +1843,12 @@ function announceSplit(sp){
   if(!voiceOn()) return;
   try{
     var p = sp.timeSec / (sp.distM/1000), m = Math.floor(p/60), sec = Math.round(p%60);
-    var u = new SpeechSynthesisUtterance('Quilômetro '+sp.km+'. Ritmo '+m+' minutos e '+sec+' segundos.');
+    var phrase = 'Quilômetro '+sp.km+'. Ritmo '+m+' minutos e '+sec+' segundos.';
+    if(NA_OK){
+      var N = nativeAlertPlugin();
+      if(N && nativeSafe(function(){ return N.speak({ text: phrase }); })) return;
+    }
+    var u = new SpeechSynthesisUtterance(phrase);
     u.lang = 'pt-BR'; u.rate = 1.0;
     window.speechSynthesis.speak(u);
   }catch(e){}
@@ -1877,8 +1952,8 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-12-04e', date: RUN.startedAt, workoutName: RUN.workout.name,
-    appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, splits: RUN.splits, points: RUN.trace });
+  await storeSet('trace:last', { appVersion: '2026-12-04g', date: RUN.startedAt, workoutName: RUN.workout.name,
+    appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, diag: RUN.diag || [], splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
   closeRunScreenOnly();
@@ -2065,9 +2140,9 @@ async function exportTrace(){
   var t = await storeGet('trace:last');
   if(!t || !t.points || !t.points.length){ toast('Nenhuma trilha guardada ainda — faça uma corrida com o app'); return; }
   try{
-    await saveFile('trilha-gps-' + String(t.date).slice(0,10) + '.json', JSON.stringify(t));
-    toast('Trilha pronta ('+t.points.length+' pontos)');
-  }catch(e){ toast('Não consegui exportar a trilha'); }
+    var r = await saveFile('trilha-gps-' + String(t.date).slice(0,10) + '.json', JSON.stringify(t));
+    if(r === 'shared') toast('Trilha pronta ('+t.points.length+' pontos)');
+  }catch(e){ toast('Não consegui exportar a trilha: ' + errMsg(e)); }
 }
 // Backup completo (histórico, treinos, zonas): leva tudo do navegador para o app nativo ou guarda uma cópia.
 async function exportBackup(){
@@ -2079,9 +2154,9 @@ async function exportBackup(){
     }
     var n = Object.keys(data).length;
     if(!n){ toast('Nada para exportar ainda'); return; }
-    await saveFile('ritmo-alerta-backup-' + new Date().toISOString().slice(0,10) + '.json', JSON.stringify({ app:'ritmo-alerta', version:1, savedAt:new Date().toISOString(), items:data }));
-    toast('Backup pronto (' + n + ' itens)');
-  }catch(e){ toast('Não consegui gerar o backup'); }
+    var r = await saveFile('ritmo-alerta-backup-' + new Date().toISOString().slice(0,10) + '.json', JSON.stringify({ app:'ritmo-alerta', version:1, savedAt:new Date().toISOString(), items:data }));
+    if(r === 'shared') toast('Backup pronto (' + n + ' itens)');
+  }catch(e){ toast('Não consegui gerar o backup: ' + errMsg(e)); }
 }
 function importBackup(){
   var inp = document.getElementById('backupFile'); if(inp){ inp.value=''; inp.click(); }
