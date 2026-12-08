@@ -82,6 +82,15 @@ jobs:
             cp $SRC $d/ic_launcher_foreground.png
           done
 
+      - name: Alertas nativos (som, voz e vibração)
+        run: |
+          set -e
+          D=native/android/app/src/main/java/br/com/fabio/ritmoalerta/nativo
+          mkdir -p $D
+          cp NativeAlertPlugin.java $D/NativeAlertPlugin.java
+          cp MainActivity.java $D/MainActivity.java
+          ls -la $D
+
       - name: Compilar APK
         run: |
           cd native/android
