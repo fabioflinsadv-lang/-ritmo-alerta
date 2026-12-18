@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-15a</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-18a</span></div>
 </div>
 
 <div class="container">
@@ -1136,7 +1136,10 @@ var RUN = null; // active run state
    A corrida inteira (GPS, relógio, ritmo, blocos, parciais, sons, voz e vibração) roda no serviço
    nativo em primeiro plano. O Android congela o WebView com a tela apagada, então a interface só
    MOSTRA o estado (lido a cada segundo) e envia comandos. Fora do app (PWA) segue o motor em JS. */
-function nrun(){ return isNativeApp() ? nativePlugin('NativeRun') : null; }
+function nrun(){
+  if(!isNativeApp()) return null;
+  return nativePlugin('NativeRun');
+}
 function nativeConfig(workout){
   var blocks = workout.blocks.map(function(b){
     var z = zoneById(b.zoneId);
@@ -1217,7 +1220,7 @@ async function saveNativeSession(fin, name, env, extraDiag){
     blocks: fin.log || [], splits: fin.splits || [], zoneSec: zoneSec };
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:' + date, session);
-  await storeSet('trace:last', { appVersion: '2026-12-15a', engine: 'nativo', date: date, workoutName: name,
+  await storeSet('trace:last', { appVersion: '2026-12-18a', engine: 'nativo', date: date, workoutName: name,
     appDistanceM: fin.totalDistanceM, appTimeSec: fin.totalTimeSec, env: env || null,
     diag: (extraDiag || []).concat(fin.diag || []), splits: fin.splits || [], points: fin.points || [] });
   return { ok: ok, session: session };
@@ -1299,7 +1302,9 @@ async function nativeCheckInfo(){
   card.style.display = 'block';
   var el = document.getElementById('nativeCheckInfo');
   try{
-    var N = nrun(); var pg = await withTimeout(N.ping(), 3000);
+    var N = nrun();
+    if(!N){ el.textContent = 'Motor nativo: plugin NativeRun não encontrado pelo app. Detalhe: ' + (nativePluginErr['NativeRun'] || 'sem detalhe') + ' · plataforma: ' + (window.Capacitor && window.Capacitor.getPlatform ? window.Capacitor.getPlatform() : '?') + ' · plugins: ' + (window.Capacitor && window.Capacitor.Plugins ? Object.keys(window.Capacitor.Plugins).join(',') : '?'); return; }
+    var pg = await withTimeout(N.ping(), 3000);
     if(!pg || !pg.ok){ el.textContent = 'Motor nativo: não respondeu (o app usará o modo antigo, só com a tela acesa).'; return; }
     el.innerHTML = 'Motor nativo: <b>ativo</b><br>Notificações: <b>' + (pg.notifOk ? 'ligadas' : 'DESLIGADAS — ligue em "Ajustes de notificação"') + '</b><br>Localização: <b>' + (pg.locationOk ? 'permitida' : 'será pedida ao iniciar') + '</b>';
   }catch(e){ el.textContent = 'Motor nativo: indisponível (' + errMsg(e) + ')'; }
@@ -1315,7 +1320,7 @@ function nativeOpenNotif(){ try{ nrun().openNotificationSettings(); }catch(e){} 
 async function nativeDiagnostics(){
   try{
     var r = await nrun().getDiagnostics();
-    var head = 'RUNN, FOREST! · versão 2026-12-15a · ' + new Date().toLocaleString('pt-BR') + '\n\n';
+    var head = 'RUNN, FOREST! · versão 2026-12-18a · ' + new Date().toLocaleString('pt-BR') + '\n\n';
     showExportBox('diagnostico-app.txt', head + (r && r.text ? r.text : '(vazio)'), 'Toque em "Copiar tudo" e cole no WhatsApp.');
   }catch(e){ toast('Não consegui gerar o diagnóstico: ' + errMsg(e)); }
 }
@@ -1531,7 +1536,14 @@ function envText(env){
 }
 function isNativeApp(){ try{ return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); }catch(e){ return false; } }
 var nativeWatcherId = null;
-function nativePlugin(name){ try{ return window.Capacitor.registerPlugin(name); }catch(e){ return null; } }
+var nativePluginErr = {};
+function nativePlugin(name){
+  var C = window.Capacitor, p = null;
+  try{ p = C.registerPlugin(name); }catch(e){ nativePluginErr[name] = 'registerPlugin: ' + errMsg(e); }
+  if(!p){ try{ p = C && C.Plugins && C.Plugins[name]; }catch(e){} }
+  if(!p && !nativePluginErr[name]){ nativePluginErr[name] = 'registerPlugin devolveu vazio (Capacitor ' + (C && C.getPlatform ? C.getPlatform() : '?') + ')'; }
+  return p || null;
+}
 function startNativeGeolocation(){
   nativeAlertInit();
   var BG = nativePlugin('BackgroundGeolocation');
@@ -2170,7 +2182,7 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-12-15a', date: RUN.startedAt, workoutName: RUN.workout.name,
+  await storeSet('trace:last', { appVersion: '2026-12-18a', date: RUN.startedAt, workoutName: RUN.workout.name,
     appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, diag: RUN.diag || [], splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
