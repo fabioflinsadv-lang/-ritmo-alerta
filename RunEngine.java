@@ -56,6 +56,7 @@ public class RunEngine {
     private double totalDistance = 0, blockDistance = 0;
     private String lastAlertStatus = "target";
     private int lastReminderAt = 0;
+    private int lastVoiceCueAt = -100;
 
     // GPS
     private double lastAcc = Double.NaN;
@@ -104,6 +105,8 @@ public class RunEngine {
     }
     private Block currentBlock() { return blockIndex < blocks.size() ? blocks.get(blockIndex) : null; }
 
+    private void logDiag(String entry) { if (diag.size() < 900) diag.add(entry); }
+
     private void tone(int k) { try { sink.tone(k); } catch (Exception e) { /* alerta perdido nao derruba o treino */ } }
     private void vib(long[] p) { try { sink.vibrate(p); } catch (Exception e) { } }
     private void say(String s) { try { sink.speak(s); } catch (Exception e) { } }
@@ -133,7 +136,7 @@ public class RunEngine {
         if (paused) { autoResumeCheck(t, lat, lng, acc, now); return; }
         gpsError = null;
         if (prevFix > 0 && now - prevFix > 3000) {
-            diag.add("[\"fixgap\"," + (prevFix + wallOffset) + "," + (now - prevFix) + "]");
+            logDiag("[\"fixgap\"," + (prevFix + wallOffset) + "," + (now - prevFix) + "]");
         }
         // trilha bruta
         long lastTr = trace.isEmpty() ? 0 : (long) trace.get(trace.size() - 1)[0] - wallOffset;
@@ -176,7 +179,13 @@ public class RunEngine {
         // fim de bloco por distancia: confere na hora (nao espera o proximo tick)
         Block b = currentBlock();
         if (b != null && "distance".equals(b.type) && blockDistance >= b.value && !done) {
-            advanceBlock("distancia-completa", now);
+            // o ponto de ancora anda em saltos de ~3 s (10-12 m): o excedente e a parte do ultimo salto
+            // que ja pertence ao proximo bloco. Devolve-o (distancia e tempo) em vez de contar no tiro.
+            double ov = blockDistance - b.value;
+            double spd = d / dtA;
+            int carryT = spd > 0.5 ? (int) Math.round(ov / spd) : 0;
+            carryT = Math.max(0, Math.min(carryT, blockTimeSec - 1));
+            advanceBlock("distancia-completa", now, ov, carryT);
         }
     }
 
@@ -272,44 +281,65 @@ public class RunEngine {
             paceLog.add(0); // segundo reposto apos atraso: sem ritmo
         }
         // alerta: dispara ao SAIR da faixa e repete a cada ~8 s enquanto fora
-        if (last && totalTimeSec % 5 == 0 && !Double.isNaN(pace) && block.hasZone) {
+        boolean evalNow = totalTimeSec % 5 == 0 || (blockTimeSec <= 30 && blockTimeSec % 2 == 0);
+        if (last && evalNow && !Double.isNaN(pace) && block.hasZone) {
             String status = pace < block.zoneMin ? "fast"
                 : ((pace > block.zoneMax && !slowOk(block.zoneMin)) ? "slow" : "target");
+            // nos primeiros 10 s a janela de ritmo ainda inclui o bloco anterior (ex.: recuperacao): nao acusa 'lento'
+            if ("slow".equals(status) && blockTimeSec <= 10) status = "target";
             boolean changed = !status.equals(lastAlertStatus);
             boolean due = !"target".equals(status) && (totalTimeSec - lastReminderAt) >= 8;
             if (changed || due) {
                 if ("fast".equals(status)) { tone(TONE_FAST); vib(new long[] { 100, 60, 100 }); }
                 else if ("slow".equals(status)) { tone(TONE_SLOW); vib(new long[] { 300 }); }
                 else if (changed) tone(TONE_OK);
+                logDiag("[\"alert\"," + (now + wallOffset) + ",\"" + status + "\"," + (int) Math.round(pace) + "," + blockIndex + "," + blockTimeSec + "]");
+                // em bloco de qualidade, diz o ritmo e o que fazer (so o bip nao informa o tamanho do desvio)
+                if (voice && !"target".equals(status) && block.zoneMin < 340 && totalTimeSec - lastVoiceCueAt >= 20
+                    && !("slow".equals(status) && blockTimeSec <= 20)) { // na largada o ritmo ainda esta subindo: nao manda 'mais rapido'
+                    int pm = (int) Math.floor(pace / 60), ps = (int) Math.round(pace % 60);
+                    if (ps == 60) { pm++; ps = 0; }
+                    say(pm + " e " + ps + ". " + ("fast".equals(status) ? "Mais devagar." : "Mais rápido."));
+                    lastVoiceCueAt = totalTimeSec;
+                }
                 if (!"target".equals(status)) lastReminderAt = totalTimeSec;
                 lastAlertStatus = status;
             }
         }
         boolean fin = ("time".equals(block.type) && blockTimeSec >= block.value)
             || ("distance".equals(block.type) && blockDistance >= block.value);
-        if (fin) advanceBlock("time".equals(block.type) ? "tempo-completo" : "distancia-completa", now);
+        if (fin) {
+            double ov = "distance".equals(block.type) ? Math.max(0, blockDistance - block.value) : 0;
+            advanceBlock("time".equals(block.type) ? "tempo-completo" : "distancia-completa", now, ov, 0);
+        }
     }
 
     /* ------------------------------------------------------------------ blocos */
 
-    private LogEntry entry(Block b, String reason) {
+    private LogEntry entry(Block b, String reason) { return entry(b, reason, 0, 0); }
+
+    private LogEntry entry(Block b, String reason, double carryDist, int carryTime) {
         LogEntry e = new LogEntry();
         e.label = b.label; e.hasZone = b.hasZone; e.zoneName = b.hasZone ? b.zoneName : "";
         e.targetMin = b.zoneMin; e.targetMax = b.zoneMax;
-        e.timeSec = blockTimeSec; e.distanceM = (int) Math.round(blockDistance);
+        e.timeSec = Math.max(1, blockTimeSec - carryTime); e.distanceM = (int) Math.round(blockDistance - carryDist);
         e.reason = reason; e.prescribedType = b.type; e.prescribedValue = b.value;
         return e;
     }
 
-    private void advanceBlock(String reason, long now) {
+    private void advanceBlock(String reason, long now) { advanceBlock(reason, now, 0, 0); }
+
+    private void advanceBlock(String reason, long now, double carryDist, int carryTime) {
         Block block = currentBlock();
         if (block == null) return;
-        log.add(entry(block, reason));
+        LogEntry le = entry(block, reason, carryDist, carryTime);
+        log.add(le);
+        logDiag("[\"block\"," + (now + wallOffset) + "," + blockIndex + ",\"" + reason + "\"," + le.timeSec + "," + le.distanceM + "]");
         blockIndex++;
-        blockTimeSec = 0;
-        blockDistance = 0;
+        blockTimeSec = carryTime;
+        blockDistance = carryDist;
         lastAlertStatus = "target";
-        lastReminderAt = totalTimeSec;
+        lastReminderAt = totalTimeSec - 4; // 1o aviso do novo bloco ja pode sair apos ~4 s
         vib(new long[] { 80, 60, 80 });
         tone(TONE_TRANSITION);
         if (blockIndex >= blocks.size()) {
@@ -346,6 +376,7 @@ public class RunEngine {
     public synchronized void pause(long now) {
         if (paused || done || stopped) return;
         paused = true;
+        logDiag("[\"pause\"," + (now + wallOffset) + "," + totalTimeSec + "]");
         pausedAt = now;
         pausePts.clear();
     }
@@ -355,6 +386,7 @@ public class RunEngine {
     private void resumeInternal(long now) {
         if (!paused) return;
         paused = false;
+        logDiag("[\"resume\"," + (now + wallOffset) + "," + totalTimeSec + "]");
         if (!warmup) pausedAcc += (now - pausedAt);
         // o que foi percorrido durante a pausa nao conta
         anchor = null;
