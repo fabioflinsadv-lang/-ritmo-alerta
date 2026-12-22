@@ -1,6 +1,7 @@
 package br.com.fabio.ritmoalerta.nativo;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -57,6 +58,10 @@ public class RunEngine {
     private String lastAlertStatus = "target";
     private int lastReminderAt = 0;
     private int lastVoiceCueAt = -100;
+    private int nextMarkM = 200;          // proximo marco de 200 m dentro do tiro
+    private final List<Integer> markTimes = new ArrayList<Integer>(Arrays.asList(0)); // tempo do bloco em cada marco (0 = inicio)
+    private boolean cue60Done = false, cue10Done = false;
+
 
     // GPS
     private double lastAcc = Double.NaN;
@@ -102,6 +107,10 @@ public class RunEngine {
     private static boolean slowOk(double minPace) { return minPace >= 340; }
     private static boolean isShortBlock(Block b) {
         return b != null && (("time".equals(b.type) && b.value <= 180) || ("distance".equals(b.type) && b.value <= 400));
+    }
+    /** Tiro = bloco por distancia, de qualidade (faixa mais rapida que 5:40/km) e com 400 m ou mais. */
+    private static boolean isTiro(Block b) {
+        return b != null && "distance".equals(b.type) && b.hasZone && b.zoneMin < 340 && b.value >= 400;
     }
     private Block currentBlock() { return blockIndex < blocks.size() ? blocks.get(blockIndex) : null; }
 
@@ -175,6 +184,23 @@ public class RunEngine {
             splits.add(sp);
             splitStartSec = totalTimeSec;
             announceSplit(sp);
+        }
+        // tiro: aviso a cada 200 m (ritmo do trecho + quanto falta)
+        Block tb = currentBlock();
+        if (isTiro(tb) && !done) {
+            double spdT = d / dtA;
+            while (blockDistance >= nextMarkM && tb.value - nextMarkM >= 150) {
+                double over = blockDistance - nextMarkM;
+                int tCross = blockTimeSec - (spdT > 0.5 ? (int) Math.round(over / spdT) : 0);
+                int n = markTimes.size();                 // marcos ja registrados (inclui o inicio)
+                int back = Math.min(2, n);                // pace das ultimas 400 m (suaviza o arredondamento de 1 s)
+                int tFrom = markTimes.get(n - back);
+                double segPace = Math.max(1, tCross - tFrom) / (0.2 * back); // s/km
+                int rem = (int) Math.round(tb.value - nextMarkM);
+                announceMark(nextMarkM, rem, segPace, now);
+                markTimes.add(Math.max(markTimes.get(n - 1) + 1, tCross));
+                nextMarkM += 200;
+            }
         }
         // fim de bloco por distancia: confere na hora (nao espera o proximo tick)
         Block b = currentBlock();
@@ -306,6 +332,24 @@ public class RunEngine {
                 lastAlertStatus = status;
             }
         }
+        // avisos finais do treino: ultimo minuto e ultimos 10 s (ultimo bloco, por tempo)
+        if (last && blockIndex == blocks.size() - 1 && "time".equals(block.type)) {
+            int left = (int) Math.round(block.value) - blockTimeSec;
+            if (!cue60Done && left <= 60 && left > 30 && block.value > 75) {
+                cue60Done = true;
+                vib(new long[] { 150, 80, 150 });
+                tone(TONE_TRANSITION);
+                if (voice) say("Falta um minuto.");
+                logDiag("[\"cue\"," + (now + wallOffset) + ",60]");
+            }
+            if (!cue10Done && left <= 10 && left > 3 && block.value > 20) {
+                cue10Done = true;
+                vib(new long[] { 100, 60, 100, 60, 100 });
+                tone(TONE_TRANSITION);
+                if (voice) say("Dez segundos.");
+                logDiag("[\"cue\"," + (now + wallOffset) + ",10]");
+            }
+        }
         boolean fin = ("time".equals(block.type) && blockTimeSec >= block.value)
             || ("distance".equals(block.type) && blockDistance >= block.value);
         if (fin) {
@@ -339,6 +383,8 @@ public class RunEngine {
         blockTimeSec = carryTime;
         blockDistance = carryDist;
         lastAlertStatus = "target";
+        nextMarkM = ((int) (carryDist / 200)) * 200 + 200;
+        markTimes.clear(); markTimes.add(carryTime);
         lastReminderAt = totalTimeSec - 4; // 1o aviso do novo bloco ja pode sair apos ~4 s
         vib(new long[] { 80, 60, 80 });
         tone(TONE_TRANSITION);
@@ -347,6 +393,16 @@ public class RunEngine {
             finalizeSplits();
             if (voice) say("Treino concluído.");
         }
+    }
+
+    private void announceMark(int markM, int remM, double paceSec, long now) {
+        vib(new long[] { 70, 50, 70, 50, 70 });
+        int pm = (int) Math.floor(paceSec / 60), ps = (int) Math.round(paceSec % 60);
+        if (ps == 60) { pm++; ps = 0; }
+        logDiag("[\"mark\"," + (now + wallOffset) + "," + markM + "," + (int) Math.round(paceSec) + "," + blockIndex + "]");
+        if (!voice) return;
+        say(markM + " metros. " + pm + " e " + ps + ". Faltam " + remM + ".");
+        lastVoiceCueAt = totalTimeSec - 12; // evita 'mais devagar/rapido' colado no aviso de marco
     }
 
     private void announceSplit(Split sp) {

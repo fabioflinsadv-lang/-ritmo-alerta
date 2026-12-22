@@ -150,6 +150,7 @@ public class RunService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
                 NotificationChannel ch = new NotificationChannel(CHANNEL, "Treino em andamento", NotificationManager.IMPORTANCE_LOW);
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 ch.setDescription("Mostra o treino em andamento e mantém o GPS ativo");
                 ch.setSound(null, null);
                 nm.createNotificationChannel(ch);
@@ -169,6 +170,7 @@ public class RunService extends Service {
             .setContentText(text)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setWhen(System.currentTimeMillis());
         try {
             b.setSmallIcon(getApplicationInfo().icon);

@@ -66,6 +66,40 @@ public class NativeRunPlugin extends Plugin {
         call.resolve(ret);
     }
 
+
+    /* ---------------------------------------------------------------- tela de bloqueio */
+
+    private volatile boolean lockShown = false;
+
+    /** Enquanto ha treino, a tela do app aparece por cima da tela de bloqueio (acende a tela e ja mostra o treino). */
+    private void lockScreen(final boolean on) {
+        if (on == lockShown) return;
+        lockShown = on;
+        try {
+            final android.app.Activity a = getActivity();
+            if (a == null) return;
+            a.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 27) {
+                            a.setShowWhenLocked(on);
+                        } else if (on) {
+                            a.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+                        } else {
+                            a.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+                        }
+                        RunLog.log(a, "TELA_BLOQUEIO " + (on ? "ligada" : "desligada"));
+                    } catch (Throwable t) {
+                        // sem a tela por cima do bloqueio o treino segue normal
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            // ignora
+        }
+    }
+
     /* ---------------------------------------------------------------- iniciar */
 
     @PluginMethod
@@ -112,6 +146,7 @@ public class NativeRunPlugin extends Plugin {
             again.put("ok", true);
             again.put("already", true);
             again.put("notifOk", notificationsEnabled());
+            lockScreen(true);
             call.resolve(again);
             return;
         }
@@ -147,6 +182,7 @@ public class NativeRunPlugin extends Plugin {
                     JSObject ret = new JSObject();
                     ret.put("ok", true);
                     ret.put("notifOk", notificationsEnabled());
+                    lockScreen(true);
                     call.resolve(ret);
                 }
             }
@@ -167,6 +203,7 @@ public class NativeRunPlugin extends Plugin {
                 ret.put("config", RunService.configJson);
             }
         }
+        lockScreen(RunService.active && e != null);
         ret.put("active", RunService.active);
         call.resolve(ret);
     }
@@ -209,6 +246,7 @@ public class NativeRunPlugin extends Plugin {
             call.resolve(ret);
             return;
         }
+        lockScreen(false);
         e.stop(SystemClock.elapsedRealtime());
         RunService.writeSnapshotFile(getContext(), e, true); // seguranca ate a interface confirmar o salvamento (ack)
         ret.put("json", e.finalJson());
@@ -242,6 +280,7 @@ public class NativeRunPlugin extends Plugin {
     /** A interface ja salvou a sessao: limpa o motor, o arquivo de seguranca e a notificacao. */
     @PluginMethod
     public void ack(PluginCall call) {
+        lockScreen(false);
         RunService.engine = null;
         RunService.configJson = null;
         try {
