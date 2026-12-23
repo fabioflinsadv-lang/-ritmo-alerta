@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-22a</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-23b</span></div>
 </div>
 
 <div class="container">
@@ -308,6 +308,7 @@
       <div id="nativeCheckInfo" style="font-size:13px;color:#a0a0a8;margin-bottom:8px">Verificando…</div>
       <button class="btn btn-block" onclick="nativeTestAlerts()">Testar alertas com a tela apagada</button>
       <button class="btn btn-block" style="margin-top:6px" onclick="nativeOpenNotif()">Ajustes de notificação</button>
+      <button class="btn btn-block" style="margin-top:6px" onclick="runReport()"><b>Copiar relatório da corrida</b> (para análise)</button>
       <button class="btn btn-block" style="margin-top:6px" onclick="showLastTrace()">Copiar trilha da última corrida</button>
       <button class="btn btn-block" style="margin-top:6px" onclick="nativeDiagnostics()">Diagnóstico do app (copiar)</button>
     </div>
@@ -1191,6 +1192,7 @@ function applyNativeState(st){
   RUN.absentCount = 0;
   var wasWarm = RUN.warmup;
   RUN.warmup = !!st.warmup; RUN.paused = !!st.paused; RUN.gpsError = st.gpsError || null;
+  RUN.gpsOff = (st.gpsOn === false);
   RUN.lastAccuracy = (typeof st.lastAcc === 'number') ? st.lastAcc : null;
   RUN.blockIndex = st.blockIndex; RUN.blockTimeSec = st.blockTimeSec; RUN.blockDistance = st.blockDistance;
   RUN.totalTimeSec = st.totalTimeSec; RUN.totalDistance = st.totalDistance; RUN.splitStartSec = st.splitStartSec;
@@ -1220,7 +1222,7 @@ async function saveNativeSession(fin, name, env, extraDiag){
     blocks: fin.log || [], splits: fin.splits || [], zoneSec: zoneSec };
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:' + date, session);
-  await storeSet('trace:last', { appVersion: '2026-12-22a', engine: 'nativo', date: date, workoutName: name,
+  await storeSet('trace:last', { appVersion: '2026-12-23b', engine: 'nativo', date: date, workoutName: name,
     appDistanceM: fin.totalDistanceM, appTimeSec: fin.totalTimeSec, env: env || null,
     diag: (extraDiag || []).concat(fin.diag || []), splits: fin.splits || [], points: fin.points || [] });
   return { ok: ok, session: session };
@@ -1316,11 +1318,168 @@ async function nativeTestAlerts(){
   }catch(e){ toast('Não consegui iniciar o teste: ' + errMsg(e)); }
 }
 function nativeOpenNotif(){ try{ nrun().openNotificationSettings(); }catch(e){} }
+/* ---- relatório da corrida (um texto só para colar na conversa de análise) ---- */
+function rrFmt(sec){ if(!isFinite(sec) || sec <= 0) return '–'; var s = Math.round(sec); return Math.floor(s/60) + ':' + ('0' + (s%60)).slice(-2); }
+function rrHav(a, b){
+  var R = 6371000, x = (b[2]-a[2])*Math.PI/180, y = (b[1]-a[1])*Math.PI/180;
+  var h = Math.sin(y/2)*Math.sin(y/2) + Math.cos(a[1]*Math.PI/180)*Math.cos(b[1]*Math.PI/180)*Math.sin(x/2)*Math.sin(x/2);
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function rrBuild(t, sess, diagText){
+  var L = [], pts = t.points || [], diag = t.diag || [], blocks = (sess && sess.blocks) || [];
+  var n = pts.length, cum = [0], i;
+  for(i = 1; i < n; i++) cum.push(cum[i-1] + rrHav(pts[i-1], pts[i]));
+  // distância percorrida (trajeto bruto da trilha) no instante wall-clock ms
+  function distAt(ms){
+    if(n < 2) return 0;
+    if(ms <= pts[0][0]) return 0;
+    if(ms >= pts[n-1][0]) return cum[n-1];
+    var lo = 0, hi = n - 1;
+    while(hi - lo > 1){ var m = (lo + hi) >> 1; if(pts[m][0] <= ms) lo = m; else hi = m; }
+    var f = (ms - pts[lo][0]) / Math.max(1, pts[hi][0] - pts[lo][0]);
+    return cum[lo] + f * (cum[hi] - cum[lo]);
+  }
+  // instante em que a distância bruta chega a d
+  function timeAtDist(d){
+    if(n < 2 || d <= 0 || d > cum[n-1]) return null;
+    var lo = 0, hi = n - 1;
+    while(hi - lo > 1){ var m = (lo + hi) >> 1; if(cum[m] <= d) lo = m; else hi = m; }
+    var f = (d - cum[lo]) / Math.max(0.001, cum[hi] - cum[lo]);
+    return pts[lo][0] + f * (pts[hi][0] - pts[lo][0]);
+  }
+  function paceBetween(t0, t1){ var dd = distAt(t1) - distAt(t0); return dd > 5 ? (t1 - t0) / 1000 / (dd / 1000) : NaN; }
+  var T0 = n ? pts[0][0] : 0;
+  // limites dos blocos (wall-clock): fim do bloco k = entrada 'block' do bloco k
+  var ends = {};
+  diag.forEach(function(e){ if(e[0] === 'block') ends[e[2]] = e[1]; });
+  function bStart(k){ return k === 0 ? T0 : (ends[k-1] != null ? ends[k-1] : null); }
+  function bEnd(k){ return ends[k] != null ? ends[k] : (k === blocks.length - 1 && n ? pts[n-1][0] : null); }
+
+  L.push('RELATÓRIO DA CORRIDA · RUNN, FOREST! · versão ' + (t.appVersion || '?'));
+  L.push('Treino: ' + t.workoutName + ' · ' + String(t.date).slice(0, 16).replace('T', ' ') + ' (UTC)');
+  L.push('App: ' + (t.appDistanceM/1000).toFixed(2) + ' km em ' + rrFmt(t.appTimeSec) + ' (' + rrFmt(t.appTimeSec / (t.appDistanceM/1000)) + '/km) · trajeto bruto da trilha: ' + (n ? (cum[n-1]/1000).toFixed(2) : '?') + ' km');
+  var env = t.env || {};
+  if(env.batt0 && env.batt1) L.push('Bateria: ' + env.batt0.level + '% → ' + env.batt1.level + '%');
+  if(env.weather) L.push('Clima: ' + env.weather.tempC + ' °C (sensação ' + env.weather.apparentC + '), umidade ' + env.weather.humidity + '%');
+  L.push('');
+
+  // ---- blocos
+  L.push('BLOCOS (feito · alvo · resultado)');
+  blocks.forEach(function(b, k){
+    var p = b.distanceM > 0 ? b.timeSec / (b.distanceM / 1000) : NaN;
+    var ok = isFinite(p) ? (p < b.targetMin ? 'RÁPIDO' : (p > b.targetMax ? 'LENTO' : 'na faixa')) : '–';
+    L.push((k+1) + '. ' + b.label + ': ' + b.distanceM + ' m em ' + b.timeSec + ' s = ' + rrFmt(p) + '/km · alvo ' + rrFmt(b.targetMin) + '–' + rrFmt(b.targetMax) + ' · ' + ok);
+  });
+  L.push('');
+
+  // ---- parciais por km
+  var sp = (t.splits || []).map(function(s){ return 'km' + s.km + ' ' + rrFmt(s.timeSec / (s.distM / 1000)); });
+  if(sp.length) L.push('PARCIAIS (app): ' + sp.join(' · ')), L.push('');
+
+  // ---- ritmo por 200 m nos tiros (trilha)
+  var tiroLines = [];
+  blocks.forEach(function(b, k){
+    if(b.prescribedType !== 'distance' || b.targetMin >= 340 || b.prescribedValue < 400) return;
+    var s = bStart(k), e = bEnd(k); if(s == null || e == null) return;
+    var d0 = distAt(s), segs = [], last = s;
+    for(var m = 200; m <= b.prescribedValue + 0.5; m += 200){
+      var tm = timeAtDist(d0 + m); if(tm == null) break;
+      segs.push(rrFmt(paceBetween(last, tm))); last = tm;
+    }
+    tiroLines.push('Bloco ' + (k+1) + ' (' + b.label + '): ' + segs.join(' · '));
+  });
+  if(tiroLines.length){ L.push('RITMO A CADA 200 m NOS TIROS (trilha, trajeto bruto)'); tiroLines.forEach(function(x){ L.push(x); }); L.push(''); }
+
+  // ---- verificação de alertas de ritmo: confirmado x ruído de GPS
+  var perBlock = {}, tot = { conf: 0, noise: 0, na: 0 };
+  diag.forEach(function(e){
+    if(e[0] !== 'alert' || (e[2] !== 'fast' && e[2] !== 'slow')) return;
+    var k = e[4], b = blocks[k]; if(!b) return;
+    var W = (b.prescribedType === 'time' && b.prescribedValue > 300) ? 60 : 20;
+    var q = perBlock[k] || (perBlock[k] = { fast: 0, slow: 0, conf: 0, noise: 0, na: 0 });
+    q[e[2]]++;
+    if(e[5] < W * 0.8){ q.na++; tot.na++; return; }
+    var p = paceBetween(e[1] - W * 1000, e[1]);
+    if(!isFinite(p)){ q.na++; tot.na++; return; }
+    var real = e[2] === 'fast' ? p < b.targetMin : p > b.targetMax;
+    if(real){ q.conf++; tot.conf++; } else { q.noise++; tot.noise++; }
+  });
+  L.push('VERIFICAÇÃO DOS ALERTAS DE RITMO (confirmado = o ritmo medido na trilha em 60 s [blocos longos] ou 20 s [tiros] também saiu da faixa; ruído = não saiu). Nos tiros a faixa é muito estreita (8 s/km), então quase tudo "confirma": use este quadro sobretudo para fácil, longão e tempo.');
+  var ks = Object.keys(perBlock);
+  if(!ks.length) L.push('Nenhum alerta de rápido/lento.');
+  ks.forEach(function(k){
+    var q = perBlock[k], b = blocks[k];
+    L.push('Bloco ' + (+k+1) + ' (' + b.label + '): ' + q.fast + ' rápido, ' + q.slow + ' lento → confirmados ' + q.conf + ', ruído de GPS ' + q.noise + (q.na ? ', sem como medir ' + q.na : ''));
+  });
+  if(ks.length) L.push('TOTAL: confirmados ' + tot.conf + ' · ruído ' + tot.noise + ' · sem como medir ' + tot.na);
+  L.push('');
+
+  // ---- avisos novos: marcos de 200 m, 50 m, contagem, voz final
+  var marks = diag.filter(function(e){ return e[0] === 'mark'; }),
+      m50 = diag.filter(function(e){ return e[0] === 'm50'; }),
+      cd = diag.filter(function(e){ return e[0] === 'cd'; }),
+      cue = diag.filter(function(e){ return e[0] === 'cue'; });
+  L.push('AVISOS: marcos de 200 m ' + marks.length + ' · aviso de 50 m ' + m50.length + ' · contagens regressivas ' + cd.length + ' · avisos finais ' + cue.length);
+  if(marks.length){
+    var errs = [], ml = [];
+    marks.forEach(function(e){
+      var k = e[4], s = bStart(k); if(s == null) return;
+      var d0 = distAt(s), mm = e[2], from = mm <= 200 ? 0 : mm - 400;
+      var t1 = timeAtDist(d0 + mm), t0b = from === 0 ? s : timeAtDist(d0 + from);
+      if(t1 == null || t0b == null) return;
+      var real = paceBetween(t0b, t1);
+      if(isFinite(real)){ errs.push(e[3] - real); ml.push('b' + (k+1) + ' ' + mm + 'm: falou ' + rrFmt(e[3]) + ', trilha ' + rrFmt(real) + ' (' + (e[3] - real >= 0 ? '+' : '') + Math.round(e[3] - real) + ' s/km)'); }
+    });
+    if(errs.length){
+      var mean = errs.reduce(function(a, b){ return a + b; }, 0) / errs.length;
+      var mx = Math.max.apply(null, errs.map(Math.abs));
+      L.push('Ritmo falado nos marcos x trilha: média ' + (mean >= 0 ? '+' : '') + mean.toFixed(1) + ' s/km, máximo ' + mx.toFixed(1) + ' s/km (positivo = o app falou mais lento que a trilha)');
+      L.push(ml.join('\n'));
+    }
+  }
+  if(m50.length){
+    var ml2 = [];
+    m50.forEach(function(e){
+      var k = e[2], b = blocks[k], s = bStart(k); if(!b || s == null) return;
+      ml2.push('b' + (k+1) + ': faltavam ' + Math.round(b.prescribedValue - (distAt(e[1]) - distAt(s))) + ' m na trilha');
+    });
+    L.push('Aviso de 50 m: ' + ml2.join(' · '));
+  }
+  L.push('');
+
+  // ---- pausas e qualidade do GPS
+  var pauses = diag.filter(function(e){ return e[0] === 'pause'; }).length, gaps = 0, maxGap = 0, accs = [];
+  for(i = 1; i < n; i++){ var g = (pts[i][0] - pts[i-1][0]) / 1000; if(g > 3){ gaps++; if(g > maxGap) maxGap = g; } }
+  pts.forEach(function(p){ accs.push(p[3]); });
+  accs.sort(function(a, b){ return a - b; });
+  L.push('GPS: ' + n + ' pontos · precisão mediana ±' + (accs.length ? accs[accs.length >> 1].toFixed(1) : '?') + ' m, pior ±' + (accs.length ? accs[accs.length-1].toFixed(0) : '?') + ' m · buracos > 3 s: ' + gaps + (gaps ? ' (maior ' + maxGap.toFixed(0) + ' s)' : '') + ' · pausas: ' + pauses);
+  if(n){
+    // ruído do ritmo: desvio do ritmo em janelas de 10 s x 60 s
+    function sd(W){ var v = []; for(var j = 0; j < n; j++){ var tj = pts[j][0]; if(tj - T0 < W*1000) continue; var p = paceBetween(tj - W*1000, tj); if(isFinite(p) && p < 600) v.push(p); }
+      if(v.length < 5) return NaN; var mu = v.reduce(function(a, b){ return a + b; }, 0) / v.length; return Math.sqrt(v.reduce(function(a, b){ return a + (b-mu)*(b-mu); }, 0) / v.length); }
+    L.push('Ruído do ritmo (desvio-padrão): janela 10 s ' + sd(10).toFixed(0) + ' s/km · 30 s ' + sd(30).toFixed(0) + ' s/km · 60 s ' + sd(60).toFixed(0) + ' s/km');
+  }
+  if(diagText){ L.push(''); L.push('DIAGNÓSTICO DO SERVIÇO'); L.push(diagText); }
+  return L.join('\n');
+}
+async function runReport(){
+  try{
+    var t = await storeGet('trace:last');
+    if(!t || !t.points || !t.points.length){ toast('Ainda não há corrida guardada: faça um treino com o app'); return; }
+    var sess = null;
+    for(var i = LOCAL_SESSIONS.length - 1; i >= 0; i--){ if(LOCAL_SESSIONS[i].date === t.date){ sess = LOCAL_SESSIONS[i]; break; } }
+    var dt = '';
+    try{ var r = await nrun().getDiagnostics(); if(r && r.text) dt = r.text; }catch(e){}
+    var txt = rrBuild(t, sess, dt);
+    showExportBox('relatorio-corrida-' + String(t.date).slice(0, 10) + '.txt', txt, 'Toque em "Copiar tudo" e cole aqui na conversa, junto com os prints do Runkeeper.');
+  }catch(e){ toast('Não consegui gerar o relatório: ' + errMsg(e)); }
+}
+
 // Eventos do serviço de treino + motivos de encerramento registrados pelo Android (para achar por que um treino parou)
 async function nativeDiagnostics(){
   try{
     var r = await nrun().getDiagnostics();
-    var head = 'RUNN, FOREST! · versão 2026-12-22a · ' + new Date().toLocaleString('pt-BR') + '\n\n';
+    var head = 'RUNN, FOREST! · versão 2026-12-23b · ' + new Date().toLocaleString('pt-BR') + '\n\n';
     showExportBox('diagnostico-app.txt', head + (r && r.text ? r.text : '(vazio)'), 'Toque em "Copiar tudo" e cole no WhatsApp.');
   }catch(e){ toast('Não consegui gerar o diagnóstico: ' + errMsg(e)); }
 }
@@ -1941,7 +2100,11 @@ function updateRunUI(pace, zone, block){
   renderRunBlocks();
 
   var gpsInfoEl = document.getElementById('runGpsInfo');
-  if(RUN.gpsError){
+  if(RUN.native && RUN.gpsOff){
+    document.getElementById('runStatusLabel').textContent = 'GPS DESLIGADO';
+    gpsInfoEl.textContent = 'Ligue a Localização do celular (puxe a barra de cima e toque em Localização). O treino começa quando o GPS pegar sinal.';
+    if(!RUN.gpsOffWarned){ RUN.gpsOffWarned = true; try{ if(navigator.vibrate) navigator.vibrate([300,100,300]); }catch(e){} toast('GPS do celular está desligado. Ligue a Localização para o treino começar.'); }
+  } else if(RUN.gpsError){
     document.getElementById('runStatusLabel').textContent = 'Erro de GPS';
     gpsInfoEl.textContent = RUN.gpsError;
   } else if(RUN.warmup){
@@ -2182,7 +2345,7 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-12-22a', date: RUN.startedAt, workoutName: RUN.workout.name,
+  await storeSet('trace:last', { appVersion: '2026-12-23b', date: RUN.startedAt, workoutName: RUN.workout.name,
     appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, diag: RUN.diag || [], splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
