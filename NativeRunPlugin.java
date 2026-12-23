@@ -6,6 +6,7 @@ import android.app.ApplicationExitInfo;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.location.LocationManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -191,6 +192,16 @@ public class NativeRunPlugin extends Plugin {
 
     /* ---------------------------------------------------------------- estado e comandos */
 
+    /** O GPS do celular (chave de Localizacao) esta ligado? Sem isso o treino nao comeca. */
+    private boolean gpsEnabled() {
+        try {
+            LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+            return lm != null && lm.isProviderEnabled(LocationManager.GPS_PROVIDER);
+        } catch (Throwable t) {
+            return true; // na duvida, nao acusa
+        }
+    }
+
     @PluginMethod
     public void getState(PluginCall call) {
         RunEngine e = RunService.engine;
@@ -204,6 +215,7 @@ public class NativeRunPlugin extends Plugin {
             }
         }
         lockScreen(RunService.active && e != null);
+        ret.put("gpsOn", gpsEnabled());
         ret.put("active", RunService.active);
         call.resolve(ret);
     }

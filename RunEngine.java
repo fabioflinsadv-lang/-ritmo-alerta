@@ -108,6 +108,13 @@ public class RunEngine {
     }
 
     private static boolean slowOk(double minPace) { return minPace >= 340; }
+    /** Janela (s) do ritmo usado nos alertas. Tiro/bloco curto: curta e reativa. Bloco longo por tempo: mais longa, para o
+     *  ruido de GPS (arvores, predios) nao gerar alerta falso. Fácil/longao: 60 s; tempo/limiar (faixa < 5:40): 45 s. */
+    private static int alertWindowSec(Block b) {
+        if (b == null || isShortBlock(b)) return 12;
+        if ("time".equals(b.type) && b.value > 300) return (b.hasZone && b.zoneMin < 340) ? 45 : 60;
+        return 15;
+    }
     private static boolean isShortBlock(Block b) {
         return b != null && (("time".equals(b.type) && b.value <= 180) || ("distance".equals(b.type) && b.value <= 400));
     }
@@ -278,7 +285,7 @@ public class RunEngine {
 
     private void pushDistHist(long t, double dist) {
         distHist.add(new DH(t, dist));
-        while (distHist.size() > 2 && t - distHist.get(0).t > 40000) distHist.remove(0);
+        while (distHist.size() > 2 && t - distHist.get(0).t > 75000) distHist.remove(0);
     }
 
     private double windowPace(int wsec, long now) {
@@ -296,14 +303,14 @@ public class RunEngine {
     private double currentPace(long now) {
         Block blk = currentBlock();
         if (distHist.size() >= 2 && lastSpeedAt > 0 && (now - lastSpeedAt) < 8000) {
-            double W = (isShortBlock(blk) ? 12 : 15) * 1000.0;
+            double W = alertWindowSec(blk) * 1000.0;
             W = Math.min(W, Math.max(8000, blockTimeSec * 1000.0));
             DH last = distHist.get(distHist.size() - 1), ref = distHist.get(0);
             for (int q = distHist.size() - 1; q >= 0; q--) {
                 if (last.t - distHist.get(q).t >= W) { ref = distHist.get(q); break; }
             }
             double dts = (last.t - ref.t) / 1000.0;
-            if (dts >= 5) {
+            if (dts >= Math.min(5.0, W / 2000.0 + 3)) {
                 double v = (last.d - ref.d) / dts;
                 if (v < 0.8) return Double.NaN;
                 return 1000.0 / v;
