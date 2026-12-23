@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-23b</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-23c</span></div>
 </div>
 
 <div class="container">
@@ -1179,6 +1179,7 @@ function nativeSync(){
     runRef.syncBusy = false;
     if(RUN !== runRef) return;
     var st; try{ st = JSON.parse(r.json); }catch(e){ return; }
+    st.gpsOn = (r.gpsOn !== false);
     applyNativeState(st);
   }, function(){ runRef.syncBusy = false; });
 }
@@ -1222,7 +1223,7 @@ async function saveNativeSession(fin, name, env, extraDiag){
     blocks: fin.log || [], splits: fin.splits || [], zoneSec: zoneSec };
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:' + date, session);
-  await storeSet('trace:last', { appVersion: '2026-12-23b', engine: 'nativo', date: date, workoutName: name,
+  await storeSet('trace:last', { appVersion: '2026-12-23c', engine: 'nativo', date: date, workoutName: name,
     appDistanceM: fin.totalDistanceM, appTimeSec: fin.totalTimeSec, env: env || null,
     diag: (extraDiag || []).concat(fin.diag || []), splits: fin.splits || [], points: fin.points || [] });
   return { ok: ok, session: session };
@@ -1479,7 +1480,7 @@ async function runReport(){
 async function nativeDiagnostics(){
   try{
     var r = await nrun().getDiagnostics();
-    var head = 'RUNN, FOREST! · versão 2026-12-23b · ' + new Date().toLocaleString('pt-BR') + '\n\n';
+    var head = 'RUNN, FOREST! · versão 2026-12-23c · ' + new Date().toLocaleString('pt-BR') + '\n\n';
     showExportBox('diagnostico-app.txt', head + (r && r.text ? r.text : '(vazio)'), 'Toque em "Copiar tudo" e cole no WhatsApp.');
   }catch(e){ toast('Não consegui gerar o diagnóstico: ' + errMsg(e)); }
 }
@@ -2345,7 +2346,7 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-12-23b', date: RUN.startedAt, workoutName: RUN.workout.name,
+  await storeSet('trace:last', { appVersion: '2026-12-23c', date: RUN.startedAt, workoutName: RUN.workout.name,
     appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, diag: RUN.diag || [], splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
