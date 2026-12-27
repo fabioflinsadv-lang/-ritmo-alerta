@@ -30,6 +30,7 @@ public class RunEngine {
         public boolean hasZone = false;
         public String zoneName = "";
         public double zoneMin = 0, zoneMax = 0;   // s/km
+        public double metaSec = 0;                // guia de prova: meta de tempo do bloco por distancia (0 = sem guia)
     }
 
     private static class Pt { long t; double lat, lng; Pt(long t, double lat, double lng){ this.t=t; this.lat=lat; this.lng=lng; } }
@@ -93,6 +94,7 @@ public class RunEngine {
         this.wallOffset = wallNowMs - nowMs;
         this.warmupStart = nowMs;
         this.startedAtWall = wallNowMs;
+        logDiag("[\"eng\",\"" + VERSION + "\",45,60,3]");   // versao, janela tempo/limiar, janela facil, margem (s/km)
     }
 
     public void setVoice(boolean v) { voice = v; }
@@ -108,6 +110,17 @@ public class RunEngine {
     }
 
     private static boolean slowOk(double minPace) { return minPace >= 340; }
+    /** Intervalo (s) entre lembretes enquanto fora da faixa: 8 s em tiro/bloco curto; 20 s em bloco longo por tempo. */
+    private static int alertRepeatSec(Block b) {
+        return (b != null && "time".equals(b.type) && b.value > 300) ? 20 : 8;
+    }
+    /** Versao do motor (vai na trilha, para o relatorio saber qual motor rodou). */
+    public static final String VERSION = "2026-12-27a";
+    /** Margem (s/km) alem da faixa antes de alertar. So em bloco longo por tempo (tempo/limiar/facil): faixa de 6 s/km
+     *  e estreita demais para GPS e para a natureza humana. Tiros e blocos curtos: sem margem. */
+    private static double alertMargin(Block b) {
+        return (b != null && "time".equals(b.type) && b.value > 300) ? 3.0 : 0.0;
+    }
     /** Janela (s) do ritmo usado nos alertas. Tiro/bloco curto: curta e reativa. Bloco longo por tempo: mais longa, para o
      *  ruido de GPS (arvores, predios) nao gerar alerta falso. Fácil/longao: 60 s; tempo/limiar (faixa < 5:40): 45 s. */
     private static int alertWindowSec(Block b) {
@@ -119,6 +132,11 @@ public class RunEngine {
         return b != null && (("time".equals(b.type) && b.value <= 180) || ("distance".equals(b.type) && b.value <= 400));
     }
     /** Tiro = bloco por distancia, de qualidade (faixa mais rapida que 5:40/km) e com 400 m ou mais. */
+    /** Guia de prova: bloco por distancia com meta de tempo. Avisa a cada 500 m quanto esta a frente/atras do plano. */
+    private static boolean isGuide(Block b) {
+        return b != null && "distance".equals(b.type) && b.metaSec > 0 && b.value >= 1000;
+    }
+    private static int markStep(Block b) { return isGuide(b) ? 500 : 200; }
     private static boolean isTiro(Block b) {
         return b != null && "distance".equals(b.type) && b.hasZone && b.zoneMin < 340 && b.value >= 400;
     }
@@ -210,11 +228,14 @@ public class RunEngine {
                 int n = markTimes.size();                 // marcos ja registrados (inclui o inicio)
                 int back = Math.min(2, n);                // pace das ultimas 400 m (suaviza o arredondamento)
                 double tFrom = markTimes.get(n - back);
-                double segPace = Math.max(1.0, tCross - tFrom) / (0.2 * back); // s/km
+                double segKm = markStep(tb) / 1000.0;
+                double segPace = Math.max(1.0, tCross - tFrom) / (segKm * back); // s/km
                 int rem = (int) Math.round(tb.value - nextMarkM);
-                announceMark(nextMarkM, rem, segPace, now);
-                markTimes.add(Math.max(markTimes.get(n - 1) + 1, tCross));
-                nextMarkM += 200;
+                double tAdj = Math.max(markTimes.get(n - 1) + 1, tCross);
+                double gap = isGuide(tb) ? (tb.metaSec * nextMarkM / tb.value - tAdj) : 0;   // + = a frente do plano
+                announceMark(nextMarkM, rem, segPace, now, isGuide(tb), gap);
+                markTimes.add(tAdj);
+                nextMarkM += markStep(tb);
             }
         }
         // tiro: aviso quando faltam 50 m
@@ -380,12 +401,13 @@ public class RunEngine {
         // alerta: dispara ao SAIR da faixa e repete a cada ~8 s enquanto fora
         boolean evalNow = totalTimeSec % 5 == 0 || (blockTimeSec <= 30 && blockTimeSec % 2 == 0);
         if (last && evalNow && !counting && !Double.isNaN(pace) && block.hasZone) {
-            String status = pace < block.zoneMin ? "fast"
-                : ((pace > block.zoneMax && !slowOk(block.zoneMin)) ? "slow" : "target");
+            double mg = alertMargin(block);
+            String status = pace < block.zoneMin - mg ? "fast"
+                : ((pace > block.zoneMax + mg && !slowOk(block.zoneMin)) ? "slow" : "target");
             // nos primeiros 10 s a janela de ritmo ainda inclui o bloco anterior (ex.: recuperacao): nao acusa 'lento'
             if ("slow".equals(status) && blockTimeSec <= 10) status = "target";
             boolean changed = !status.equals(lastAlertStatus);
-            boolean due = !"target".equals(status) && (totalTimeSec - lastReminderAt) >= 8;
+            boolean due = !"target".equals(status) && (totalTimeSec - lastReminderAt) >= alertRepeatSec(block);
             if (changed || due) {
                 if ("fast".equals(status)) { tone(TONE_FAST); vib(new long[] { 100, 60, 100 }); }
                 else if ("slow".equals(status)) { tone(TONE_SLOW); vib(new long[] { 300 }); }
@@ -455,8 +477,10 @@ public class RunEngine {
         blockTimeSec = carryTime;
         blockDistance = carryDist;
         lastAlertStatus = "target";
-        nextMarkM = ((int) (carryDist / 200)) * 200 + 200;
+        int stepN = markStep(currentBlock());
+        nextMarkM = ((int) (carryDist / stepN)) * stepN + stepN;
         markTimes.clear(); markTimes.add((double) carryTime);
+        if (isGuide(currentBlock())) logDiag("[\"guide\"," + (now + wallOffset) + "," + blockIndex + "," + (int) Math.round(currentBlock().metaSec) + "]");
         cue50Done = false;
         cdLast = 99;
         lastReminderAt = totalTimeSec - 4; // 1o aviso do novo bloco ja pode sair apos ~4 s
@@ -470,13 +494,19 @@ public class RunEngine {
         }
     }
 
-    private void announceMark(int markM, int remM, double paceSec, long now) {
+    private void announceMark(int markM, int remM, double paceSec, long now, boolean guide, double gapSec) {
         vib(new long[] { 70, 50, 70, 50, 70 });
         int pm = (int) Math.floor(paceSec / 60), ps = (int) Math.round(paceSec % 60);
         if (ps == 60) { pm++; ps = 0; }
-        logDiag("[\"mark\"," + (now + wallOffset) + "," + markM + "," + (int) Math.round(paceSec) + "," + blockIndex + "]");
+        logDiag("[\"mark\"," + (now + wallOffset) + "," + markM + "," + (int) Math.round(paceSec) + "," + blockIndex + "," + (int) Math.round(gapSec) + "]");
         if (!voice) return;
-        say(markM + " metros. " + pm + " e " + ps + ". Faltam " + remM + ".");
+        if (guide) {
+            int g = (int) Math.round(Math.abs(gapSec));
+            String st = g < 2 ? "No plano." : (g + (g == 1 ? " segundo " : " segundos ") + (gapSec > 0 ? "à frente." : "atrás."));
+            say(markM + " metros. " + st + " Faltam " + remM + ".");
+        } else {
+            say(markM + " metros. " + pm + " e " + ps + ". Faltam " + remM + ".");
+        }
         lastVoiceCueAt = totalTimeSec - 12; // evita 'mais devagar/rapido' colado no aviso de marco
     }
 

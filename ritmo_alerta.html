@@ -222,7 +222,7 @@
 
 <div class="app-header">
   <h1>Ritmo Alerta</h1>
-  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-23c</span></div>
+  <div class="sub">Sub-22 · Fase 3<span class="ver">versão 2026-12-27a</span></div>
 </div>
 
 <div class="container">
@@ -478,7 +478,8 @@ var DEFAULT_ZONES = [
   {id:'meta_f3', name:'Ritmo meta sub-22 (Fase 3/4)', min:264, max:270, color:'#F2B705'},
   {id:'tempo_f3', name:'Tempo (Fase 3)', min:282, max:288, color:'#E8551D'},
   {id:'afia_f4', name:'Tiros curtos 400 m (Fase 4)', min:255, max:262, color:'#D9232D'},
-  {id:'teste_final', name:'Teste final 5 km (Sem.17)', min:264, max:276, color:'#F2B705'}
+  {id:'teste_final', name:'Teste final 5 km (Sem.17)', min:264, max:276, color:'#F2B705'},
+  {id:'teste_3k', name:'Teste 3 km (Sem.15)', min:255, max:280, color:'#F2B705'}
 ];
 var OBSOLETE_ZONE_IDS = ['facil','tempo','intervalado','alvo','intervalado_s2','intervalado_s3','intervalado_s4','tempo_s2','tempo_s3','moderado_s3','prova_km1','prova_km2','prova_km3_4','prova_km5'];
 function defaultWorkouts(){
@@ -773,6 +774,11 @@ function defaultWorkouts(){
     {id:'w77', name:'Sub-22 · Sem.15 · Treino C (Tempo 12min)', blocks:[
       {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
       {label:'Tempo contínuo', type:'time', value:720, zoneId:'tempo_f3'},
+      {label:'Desaquecimento', type:'time', value:600, zoneId:'facil_f2'}
+    ]},
+    {id:'w77t', name:'Sub-22 · Sem.15 · Treino C-alt (TESTE 3 km, sáb 17/01)', blocks:[
+      {label:'Aquecimento', type:'time', value:600, zoneId:'facil_f2'},
+      {label:'Teste 3 km', type:'distance', value:3000, zoneId:'teste_3k'},
       {label:'Desaquecimento', type:'time', value:600, zoneId:'facil_f2'}
     ]},
     {id:'w78', name:'Sub-22 · Sem.15 · Treino D (Longão 40min)', blocks:[
@@ -1118,10 +1124,12 @@ async function renderRunPicker(){
       '<h4>'+gi.short+'</h4><div class="meta num">'+gi.title+' · '+workoutBrief(nextW)+'</div>'+
       '<button class="btn btn-primary btn-block" onclick="pickWorkout(\''+nextW.id+'\')">Iniciar este treino</button></div>';
   }
-  el.innerHTML = nextHtml + renderWorkoutGroups(summary, nextW ? nextW.id : null, function(w){
+  WX_NEXT = nextW;
+  el.innerHTML = wxCardHtml(null, 0, false, true) + metaCardHtml() + nextHtml + renderWorkoutGroups(summary, nextW ? nextW.id : null, function(w){
     return '<button class="btn '+(summary[w.name] ? '' : 'btn-primary ')+'btn-block btn-sm" onclick="pickWorkout(\''+w.id+'\')">'+(summary[w.name] ? 'Repetir' : 'Iniciar')+'</button>';
   });
   nativeCheckInfo();
+  wxRefresh(false);
   var freeSel = document.getElementById('freeZoneSelect');
   freeSel.innerHTML = STATE.zones.map(function(z){ return '<option value="'+z.id+'">'+z.name+'</option>'; }).join('');
 }
@@ -1141,10 +1149,45 @@ function nrun(){
   if(!isNativeApp()) return null;
   return nativePlugin('NativeRun');
 }
+/* ---- Guia de prova (testes de 3 km e 5 km): meta de tempo editável, aviso a cada 500 m ---- */
+function getMetas(){
+  try{ var m = JSON.parse(localStorage.getItem('ritmoalerta:metas') || 'null'); if(m && m.t3k > 0 && m.t5k > 0) return m; }catch(e){}
+  return { t3k: 805, t5k: 1320 };   // 3 km 13:25 (4:28/km) · 5 km 22:00 (4:24/km)
+}
+function guideKey(b){
+  if(!b || b.type !== 'distance') return null;
+  var z = zoneById(b.zoneId); if(!z || z.min >= 300) return null;
+  if(b.value === 3000) return 't3k';
+  if(b.value === 5000) return 't5k';
+  return null;
+}
+function guideMetaSec(b){ var k = guideKey(b); return k ? getMetas()[k] : 0; }
+function parseMS(txt){
+  var p = String(txt || '').trim().split(':').map(Number);
+  if(p.length !== 2 || p.some(isNaN) || p[1] < 0 || p[1] > 59) return null;
+  return p[0] * 60 + p[1];
+}
+function saveMetas(){
+  var a = parseMS((document.getElementById('meta3k') || {}).value), b = parseMS((document.getElementById('meta5k') || {}).value);
+  if(!a || !b || a < 600 || a > 1200 || b < 1000 || b > 2000){ toast('Meta inválida. Use mm:ss (3 km entre 10:00 e 20:00; 5 km entre 16:40 e 33:20).'); return; }
+  try{ localStorage.setItem('ritmoalerta:metas', JSON.stringify({ t3k: a, t5k: b })); }catch(e){}
+  toast('Meta salva: 3 km ' + secToClock(a) + ' · 5 km ' + secToClock(b));
+  renderMetaCard();
+}
+function metaCardHtml(){
+  var m = getMetas();
+  return '<div class="next-card" id="metaCard" style="margin-bottom:10px"><div class="lbl">Meta das provas · guia de voz a cada 500 m</div>'+
+    '<div class="meta num" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:4px">'+
+    '<label>3 km <input id="meta3k" value="'+secToClock(m.t3k)+'" size="5" style="width:64px"></label>'+
+    '<label>5 km <input id="meta5k" value="'+secToClock(m.t5k)+'" size="5" style="width:64px"></label>'+
+    '<button class="btn btn-sm" onclick="saveMetas()">Salvar</button></div>'+
+    '<div class="meta" style="margin-top:4px;opacity:.7">3 km a '+secToPace(m.t3k/3)+'/km · 5 km a '+secToPace(m.t5k/5)+'/km. No teste, o app diz o tempo à frente/atrás da meta.</div></div>';
+}
+function renderMetaCard(){ var el = document.getElementById('metaCard'); if(el) el.outerHTML = metaCardHtml(); }
 function nativeConfig(workout){
   var blocks = workout.blocks.map(function(b){
     var z = zoneById(b.zoneId);
-    return { label: b.label, type: b.type, value: b.value, zoneName: z ? z.name : '', zoneMin: z ? z.min : null, zoneMax: z ? z.max : null };
+    return { label: b.label, type: b.type, value: b.value, zoneName: z ? z.name : '', zoneMin: z ? z.min : null, zoneMax: z ? z.max : null, metaSec: guideMetaSec(b) };
   });
   return JSON.stringify({
     name: workout.name, voice: voiceOn(), volume: 0.35, blocks: blocks,
@@ -1223,7 +1266,7 @@ async function saveNativeSession(fin, name, env, extraDiag){
     blocks: fin.log || [], splits: fin.splits || [], zoneSec: zoneSec };
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:' + date, session);
-  await storeSet('trace:last', { appVersion: '2026-12-23c', engine: 'nativo', date: date, workoutName: name,
+  await storeSet('trace:last', { appVersion: '2026-12-27a', engine: 'nativo', date: date, workoutName: name,
     appDistanceM: fin.totalDistanceM, appTimeSec: fin.totalTimeSec, env: env || null,
     diag: (extraDiag || []).concat(fin.diag || []), splits: fin.splits || [], points: fin.points || [] });
   return { ok: ok, session: session };
@@ -1357,11 +1400,21 @@ function rrBuild(t, sess, diagText){
   function bEnd(k){ return ends[k] != null ? ends[k] : (k === blocks.length - 1 && n ? pts[n-1][0] : null); }
 
   L.push('RELATÓRIO DA CORRIDA · RUNN, FOREST! · versão ' + (t.appVersion || '?'));
-  L.push('Treino: ' + t.workoutName + ' · ' + String(t.date).slice(0, 16).replace('T', ' ') + ' (UTC)');
+  var dLoc = new Date(t.date), pad2 = function(x){ return ('0' + x).slice(-2); };
+  L.push('Treino: ' + t.workoutName + ' · ' + (isNaN(dLoc.getTime()) ? String(t.date) : dLoc.getFullYear() + '-' + pad2(dLoc.getMonth()+1) + '-' + pad2(dLoc.getDate()) + ' ' + pad2(dLoc.getHours()) + ':' + pad2(dLoc.getMinutes()) + ' (hora local)'));
+  var engE = diag.filter(function(e){ return e[0] === 'eng'; })[0];
+  L.push('Motor: ' + (engE ? 'versão ' + engE[1] + ' · janela do ritmo ' + engE[2] + ' s (tempo/limiar) e ' + engE[3] + ' s (fácil/longão) · margem ' + engE[4] + ' s/km em blocos longos por tempo' : 'SEM carimbo de versão (motor anterior à 2026-12-25d: sem margem de alerta)'));
   L.push('App: ' + (t.appDistanceM/1000).toFixed(2) + ' km em ' + rrFmt(t.appTimeSec) + ' (' + rrFmt(t.appTimeSec / (t.appDistanceM/1000)) + '/km) · trajeto bruto da trilha: ' + (n ? (cum[n-1]/1000).toFixed(2) : '?') + ' km');
   var env = t.env || {};
+  if(sess && typeof sess.rpe === 'number') L.push('Esforço percebido: ' + sess.rpe + '/10 · pernas: ' + sess.legs + '/10 · ' + verdictHtml(sess).replace(/<[^>]+>/g, ''));
+  else if(typeof t.rpe === 'number') L.push('Esforço percebido: ' + t.rpe + '/10 · pernas: ' + t.legs + '/10');
+  else L.push('Esforço percebido: NÃO INFORMADO (preencher no Histórico)');
+  var gE = diag.filter(function(e){ return e[0] === 'guide'; })[0];
+  if(gE){
+    L.push('Guia de prova: meta ' + rrFmt(gE[3]) + ' · diferença nos marcos (+ = à frente): ' + diag.filter(function(e){ return e[0] === 'mark' && e[5] != null && e[4] === gE[2]; }).map(function(e){ return e[2] + ' m ' + (e[5] >= 0 ? '+' : '') + e[5] + ' s'; }).join(' · '));
+  }
   if(env.batt0 && env.batt1) L.push('Bateria: ' + env.batt0.level + '% → ' + env.batt1.level + '%');
-  if(env.weather) L.push('Clima: ' + env.weather.tempC + ' °C (sensação ' + env.weather.apparentC + '), umidade ' + env.weather.humidity + '%');
+  if(env.weather) L.push('Clima: ' + env.weather.tempC + ' °C (sensação ' + env.weather.apparentC + '), umidade ' + env.weather.humidity + '%' + (typeof env.weather.dewC === 'number' ? ', orvalho ' + env.weather.dewC + ' °C' : ''));
   L.push('');
 
   // ---- blocos
@@ -1402,10 +1455,11 @@ function rrBuild(t, sess, diagText){
     if(e[5] < W * 0.8){ q.na++; tot.na++; return; }
     var p = paceBetween(e[1] - W * 1000, e[1]);
     if(!isFinite(p)){ q.na++; tot.na++; return; }
-    var real = e[2] === 'fast' ? p < b.targetMin : p > b.targetMax;
+    var mg = (engE && b.prescribedType === 'time' && b.prescribedValue > 300) ? engE[4] : 0;
+    var real = e[2] === 'fast' ? p < b.targetMin - mg : p > b.targetMax + mg;
     if(real){ q.conf++; tot.conf++; } else { q.noise++; tot.noise++; }
   });
-  L.push('VERIFICAÇÃO DOS ALERTAS DE RITMO (confirmado = o ritmo medido na trilha em 60 s [blocos longos] ou 20 s [tiros] também saiu da faixa; ruído = não saiu). Nos tiros a faixa é muito estreita (8 s/km), então quase tudo "confirma": use este quadro sobretudo para fácil, longão e tempo.');
+  L.push('VERIFICAÇÃO DOS ALERTAS DE RITMO (confirmado = o ritmo medido na trilha em 60 s [blocos longos] ou 20 s [tiros] também saiu da faixa, já contando a margem do motor; ruído = não saiu). Nos tiros a faixa é muito estreita (8 s/km), então quase tudo "confirma": use este quadro sobretudo para fácil, longão e tempo.');
   var ks = Object.keys(perBlock);
   if(!ks.length) L.push('Nenhum alerta de rápido/lento.');
   ks.forEach(function(k){
@@ -1414,6 +1468,19 @@ function rrBuild(t, sess, diagText){
   });
   if(ks.length) L.push('TOTAL: confirmados ' + tot.conf + ' · ruído ' + tot.noise + ' · sem como medir ' + tot.na);
   L.push('');
+  // ---- quanto do bloco longo por tempo o ritmo (60 s) ficou fora da faixa: diz se o problema é GPS ou execução
+  var outLines = [];
+  blocks.forEach(function(b, k){
+    if(b.prescribedType !== 'time' || b.prescribedValue <= 300 || !(b.targetMin > 0)) return;
+    var s0 = bStart(k), e0 = bEnd(k); if(s0 == null || e0 == null || e0 - s0 < 120000) return;
+    var nn = 0, fa = 0, sl = 0;
+    for(var tt = s0 + 60000; tt <= e0; tt += 5000){
+      var pp = paceBetween(tt - 60000, tt); if(!isFinite(pp)) continue; nn++;
+      if(pp < b.targetMin) fa++; else if(pp > b.targetMax) sl++;
+    }
+    if(nn >= 6) outLines.push('Bloco ' + (k+1) + ' (' + b.label + ', faixa ' + rrFmt(b.targetMin) + '–' + rrFmt(b.targetMax) + '): ritmo em 60 s fora da faixa ' + Math.round(100*(fa+sl)/nn) + '% do tempo (rápido ' + Math.round(100*fa/nn) + '%, lento ' + Math.round(100*sl/nn) + '%)');
+  });
+  if(outLines.length){ L.push('TEMPO FORA DA FAIXA (janela de 60 s; GPS erra ~1% nessa janela, então é execução, não ruído)'); outLines.forEach(function(x){ L.push(x); }); L.push(''); }
 
   // ---- avisos novos: marcos de 200 m, 50 m, contagem, voz final
   var marks = diag.filter(function(e){ return e[0] === 'mark'; }),
@@ -1455,10 +1522,16 @@ function rrBuild(t, sess, diagText){
   accs.sort(function(a, b){ return a - b; });
   L.push('GPS: ' + n + ' pontos · precisão mediana ±' + (accs.length ? accs[accs.length >> 1].toFixed(1) : '?') + ' m, pior ±' + (accs.length ? accs[accs.length-1].toFixed(0) : '?') + ' m · buracos > 3 s: ' + gaps + (gaps ? ' (maior ' + maxGap.toFixed(0) + ' s)' : '') + ' · pausas: ' + pauses);
   if(n){
-    // ruído do ritmo: desvio do ritmo em janelas de 10 s x 60 s
-    function sd(W){ var v = []; for(var j = 0; j < n; j++){ var tj = pts[j][0]; if(tj - T0 < W*1000) continue; var p = paceBetween(tj - W*1000, tj); if(isFinite(p) && p < 600) v.push(p); }
-      if(v.length < 5) return NaN; var mu = v.reduce(function(a, b){ return a + b; }, 0) / v.length; return Math.sqrt(v.reduce(function(a, b){ return a + (b-mu)*(b-mu); }, 0) / v.length); }
-    L.push('Ruído do ritmo (desvio-padrão): janela 10 s ' + sd(10).toFixed(0) + ' s/km · 30 s ' + sd(30).toFixed(0) + ' s/km · 60 s ' + sd(60).toFixed(0) + ' s/km');
+    // variação do ritmo (GPS + corrida) por bloco: desvio-padrão em janelas de 10/30/60 s, sem cruzar a troca de bloco
+    function sdB(s0, e0, W){ var v = []; for(var tj = s0 + W*1000; tj <= e0; tj += 2000){ var p = paceBetween(tj - W*1000, tj); if(isFinite(p) && p < 600) v.push(p); }
+      if(v.length < 8) return NaN; var mu = v.reduce(function(a, b){ return a + b; }, 0) / v.length; return Math.sqrt(v.reduce(function(a, b){ return a + (b-mu)*(b-mu); }, 0) / v.length); }
+    var nl = [];
+    blocks.forEach(function(b, k){
+      var s0 = bStart(k), e0 = bEnd(k); if(s0 == null || e0 == null || e0 - s0 < 150000) return;
+      var f = function(W){ var x = sdB(s0, e0, W); return isFinite(x) ? x.toFixed(0) : '–'; };
+      nl.push('Bloco ' + (k+1) + ' (' + b.label + '): 10 s ' + f(10) + ' · 30 s ' + f(30) + ' · 60 s ' + f(60) + ' s/km');
+    });
+    if(nl.length){ L.push('Variação do ritmo por bloco (desvio-padrão; mistura ruído de GPS e variação real da corrida; blocos de 2,5 min ou mais):'); nl.forEach(function(x){ L.push(x); }); }
   }
   if(diagText){ L.push(''); L.push('DIAGNÓSTICO DO SERVIÇO'); L.push(diagText); }
   return L.join('\n');
@@ -1480,7 +1553,7 @@ async function runReport(){
 async function nativeDiagnostics(){
   try{
     var r = await nrun().getDiagnostics();
-    var head = 'RUNN, FOREST! · versão 2026-12-23c · ' + new Date().toLocaleString('pt-BR') + '\n\n';
+    var head = 'RUNN, FOREST! · versão 2026-12-27a · ' + new Date().toLocaleString('pt-BR') + '\n\n';
     showExportBox('diagnostico-app.txt', head + (r && r.text ? r.text : '(vazio)'), 'Toque em "Copiar tudo" e cole no WhatsApp.');
   }catch(e){ toast('Não consegui gerar o diagnóstico: ' + errMsg(e)); }
 }
@@ -1662,13 +1735,106 @@ async function fetchWeather(lat, lng){
     var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var tm = setTimeout(function(){ try{ if(ctl) ctl.abort(); }catch(e){} }, 6000);
     var r = await fetch('https://api.open-meteo.com/v1/forecast?latitude='+lat.toFixed(4)+'&longitude='+lng.toFixed(4)+
-      '&current=temperature_2m,relative_humidity_2m,apparent_temperature&timezone=auto', ctl ? { signal: ctl.signal } : undefined);
+      '&current=temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m&timezone=auto', ctl ? { signal: ctl.signal } : undefined);
     clearTimeout(tm);
     var j = await r.json();
     var c = j && j.current;
     if(!c || typeof c.temperature_2m !== 'number') return null;
-    return { tempC: c.temperature_2m, apparentC: c.apparent_temperature, humidity: c.relative_humidity_2m, source: 'open-meteo' };
+    try{ localStorage.setItem('ritmoalerta:lastpos', JSON.stringify({ lat: lat, lng: lng, t: Date.now() })); }catch(e){}
+    return { tempC: c.temperature_2m, apparentC: c.apparent_temperature, humidity: c.relative_humidity_2m, dewC: (typeof c.dew_point_2m === 'number' ? c.dew_point_2m : null), source: 'open-meteo' };
   }catch(e){ return null; }
+}
+/* ---- Clima antes do treino: posição aproximada (sem GPS), cache de 10 min ---- */
+var WX_NOW = null; // { w, t, approx }
+var WX_NEXT = null; // próximo treino (para a faixa sugerida no calor)
+function wxCoords(){
+  return new Promise(function(resolve){
+    var saved = null;
+    try{ saved = JSON.parse(localStorage.getItem('ritmoalerta:lastpos') || 'null'); }catch(e){}
+    var fallback = (saved && typeof saved.lat === 'number') ? { lat: saved.lat, lng: saved.lng, approx: true }
+                                                              : { lat: -8.19, lng: -34.92, approx: true };
+    var done = false, fin = function(v){ if(!done){ done = true; resolve(v); } };
+    setTimeout(function(){ fin(fallback); }, 4500);
+    try{
+      if(!navigator.geolocation) return fin(fallback);
+      navigator.geolocation.getCurrentPosition(function(pos){
+        fin({ lat: pos.coords.latitude, lng: pos.coords.longitude, approx: false });
+      }, function(){ fin(fallback); }, { enableHighAccuracy: false, timeout: 4000, maximumAge: 1800000 });
+    }catch(e){ fin(fallback); }
+  });
+}
+function wxAdvice(w){
+  if(!w) return '';
+  var ap = (typeof w.apparentC === 'number') ? w.apparentC : w.tempC, hu = (typeof w.humidity === 'number') ? w.humidity : 0;
+  if(ap >= 32 || (w.tempC >= 28 && hu >= 75)) return 'Calor forte: o mesmo ritmo custa mais esforço. Guie-se pelo esforço percebido e leve água.';
+  if(ap >= 29) return 'Calor: o mesmo ritmo custa um pouco mais de esforço. Leve água.';
+  return '';
+}
+/* Ajuste de ritmo pelo calor: tabela "temperatura + ponto de orvalho" (°F) de Mark Hadley (Maximum Performance Running).
+   Faixas = mínimo/máximo da tabela (o mínimo vale para quem é aclimatado). Repetições curtas: metade do ajuste. */
+var HEAT_TABLE = [[100,0,0],[110,0,0.5],[120,0.5,1],[130,1,2],[140,2,3],[150,3,4.5],[160,4.5,6],[170,6,8],[180,8,10]];
+function heatPct(w){
+  if(!w || typeof w.dewC !== 'number') return null;
+  var sum = (w.tempC * 1.8 + 32) + (w.dewC * 1.8 + 32);
+  if(sum <= 100) return { sum: sum, lo: 0, hi: 0 };
+  if(sum > 180) return { sum: sum, lo: 10, hi: 10, over: true };
+  for(var i = 0; i < HEAT_TABLE.length; i++){ if(sum <= HEAT_TABLE[i][0]) return { sum: sum, lo: HEAT_TABLE[i][1], hi: HEAT_TABLE[i][2] }; }
+  return null;
+}
+function wxMainBlock(wk){
+  if(!wk) return null;
+  var best = null;
+  (wk.blocks || []).forEach(function(b){
+    var z = zoneById(b.zoneId); if(!z) return;
+    if(!best || z.min < best.z.min) best = { b: b, z: z };
+  });
+  return best;
+}
+function heatAdviceHtml(w){
+  var h = heatPct(w), wk = WX_NEXT, mb = wxMainBlock(wk);
+  if(!h || !mb) return '';
+  if(h.hi <= 0.5) return '<div class="meta" style="margin-top:4px">Clima dentro do ideal para o ritmo: sem ajuste.</div>';
+  var isRep = (mb.b.type === 'distance' && mb.b.value <= 2000 && !guideKey(mb.b));
+  var f = isRep ? 0.5 : 1, lo = h.lo * f / 100, hi = h.hi * f / 100;
+  var avg = (lo + hi) / 2;
+  var adjMin = Math.round(mb.z.min * (1 + avg)), adjMax = Math.round(mb.z.max * (1 + avg));
+  var secLo = Math.round(mb.z.min * lo), secHi = Math.round(mb.z.max * hi);
+  var t = '<div class="meta" style="margin-top:4px"><b>Calor × ritmo</b> (estimativa; não muda os alertas do app): '+
+    'temperatura + orvalho = '+Math.round(h.sum)+' °F → custo de ' + (h.lo*f).toFixed(1).replace('.',',') + '–' + (h.hi*f).toFixed(1).replace('.',',') + '% no ritmo' + (isRep ? ' (metade, por ser tiro)' : '') +
+    ' (≈ +' + secLo + ' a +' + secHi + ' s/km).<br>Faixa do plano para "' + mb.b.label + '": ' + secToPace(mb.z.min) + '–' + secToPace(mb.z.max) +
+    ' → equivalente no calor: <b>' + secToPace(adjMin) + '–' + secToPace(adjMax) + '</b>.';
+  if(guideKey(mb.b)) t += ' Em prova, o tempo-meta sobe na mesma proporção: ' + secToClock(Math.round(guideMetaSec(mb.b) * (1 + avg))) + ' equivale à meta no clima ideal.';
+  if(h.over) t += ' Acima de 180 °F a tabela não recomenda esforço forte.';
+  t += '</div>';
+  return t;
+}
+function wxCardHtml(w, t, approx, loading){
+  var h = '<div class="next-card" id="wxCard" style="margin-bottom:10px"><div class="lbl">Clima agora</div>';
+  if(loading){
+    h += '<div class="meta num">Buscando temperatura e umidade…</div>';
+  } else if(!w){
+    h += '<div class="meta num">Indisponível (sem internet ou serviço fora do ar).</div>';
+  } else {
+    var hh = new Date(t), pad = function(x){ return ('0' + x).slice(-2); };
+    h += '<div class="meta num"><b>' + Math.round(w.tempC) + ' °C</b>' + (typeof w.apparentC === 'number' ? ' (sensação ' + Math.round(w.apparentC) + ' °C)' : '') +
+         (typeof w.humidity === 'number' ? ' · umidade <b>' + Math.round(w.humidity) + '%</b>' : '') + (typeof w.dewC === 'number' ? ' · orvalho ' + Math.round(w.dewC) + ' °C' : '') + '</div>';
+    var adv = wxAdvice(w);
+    if(adv) h += '<div class="meta" style="margin-top:4px">' + adv + '</div>';
+    h += heatAdviceHtml(w);
+    h += '<div class="meta" style="margin-top:4px;opacity:.7">Atualizado às ' + pad(hh.getHours()) + ':' + pad(hh.getMinutes()) + (approx ? ' · local aproximado (última posição conhecida)' : '') + '</div>';
+  }
+  h += '<button class="btn btn-sm" style="margin-top:6px" onclick="wxRefresh(true)">Atualizar clima</button></div>';
+  return h;
+}
+async function wxRefresh(force){
+  var el = document.getElementById('wxCard'); if(!el) return;
+  if(!force && WX_NOW && Date.now() - WX_NOW.t < 600000){ el.outerHTML = wxCardHtml(WX_NOW.w, WX_NOW.t, WX_NOW.approx, false); return; }
+  el.outerHTML = wxCardHtml(null, 0, false, true);
+  var c = await wxCoords();
+  var w = await fetchWeather(c.lat, c.lng);
+  WX_NOW = w ? { w: w, t: Date.now(), approx: c.approx } : null;
+  var el2 = document.getElementById('wxCard'); if(!el2) return;
+  el2.outerHTML = wxCardHtml(w, Date.now(), c.approx, false);
 }
 function envText(env){
   if(!env) return '';
@@ -2346,7 +2512,7 @@ async function finishRun(){
   LOCAL_SESSIONS.push(session);
   var ok = await storeSetRetry('sessions:'+RUN.startedAt, session);
   // guarda só a trilha da ÚLTIMA corrida (para exportar e calibrar a distância)
-  await storeSet('trace:last', { appVersion: '2026-12-23c', date: RUN.startedAt, workoutName: RUN.workout.name,
+  await storeSet('trace:last', { appVersion: '2026-12-27a', date: RUN.startedAt, workoutName: RUN.workout.name,
     appDistanceM: Math.round(RUN.totalDistance), appTimeSec: RUN.totalTimeSec, env: env, diag: RUN.diag || [], splits: RUN.splits, points: RUN.trace });
   await clearInProgressSnapshot();
   toast(ok ? 'Sessão salva · ~'+sessionKcal(session.totalDistanceM)+' kcal' : 'Sessão guardada nesta sessão (falha ao sincronizar)');
@@ -2600,8 +2766,12 @@ async function renderHistory(){
   // sessões desta aba que não confirmaram gravação permanente continuam visíveis
   LOCAL_SESSIONS.forEach(function(s){ if(!seenDates[s.date]){ sessions.push(s); seenDates[s.date]=true; } });
   sessions.sort(function(a,b){ return new Date(b.date)-new Date(a.date); });
-  if(sessions.length===0){ el.innerHTML='<div class="empty">Nenhuma sessão registrada ainda.</div>'; return; }
-  el.innerHTML = sessions.map(function(s, idx){
+  if(sessions.length===0){ el.innerHTML = predictorHtml() + '<div class="empty">Nenhuma sessão registrada ainda.</div>'; return; }
+  var topS = sessions[0], topHtml = '';
+  if(topS && typeof topS.rpe !== 'number' && Date.now() - new Date(topS.date).getTime() < 36*3600*1000 && !/interrompida/.test(topS.workoutName) && topS.totalDistanceM > 1000) topHtml = effortCardHtml(topS);
+  topHtml += predictorHtml();
+  var allSess = sessions.slice();
+  el.innerHTML = topHtml + sessions.map(function(s, idx){
     var d = new Date(s.date);
     var dateStr = d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
     var blocksHtml = s.blocks.map(function(b){
@@ -2634,10 +2804,113 @@ async function renderHistory(){
       '<div class="meta">'+dateStr+' · '+fmtKm(s.totalDistanceM)+'km · '+secToClock(s.totalTimeSec)+' · ~'+sessionKcal(s.totalDistanceM)+' kcal</div>'+
       '<div id="sessionDetail'+idx+'" style="display:none; margin-top:8px;">'+blocksHtml+
         (s.env && envText(s.env) ? '<div style="font-size:12px; margin:10px 0 2px; color:var(--muted)">'+envText(s.env)+'</div>' : '')+
+        (typeof s.rpe === 'number' ? '<div style="font-size:12px; margin:10px 0 2px;"><b>Esforço:</b> '+s.rpe+'/10 · <b>pernas:</b> '+s.legs+'/10<br>'+verdictHtml(s)+'</div>' : '')+
+        compareHtml(s, allSess)+
         '<div style="font-size:12px; margin:10px 0 2px;"><b>Calorias (estimativa):</b> ~'+sessionKcal(s.totalDistanceM)+' kcal <span style="color:var(--muted)">· '+WEIGHT_KG+' kg, ±10–15%</span></div>'+buildAnalysisHtml(s)+
         '<button class="btn btn-sm btn-danger" style="margin-top:8px" onclick="event.stopPropagation(); deleteSession(\''+s.date+'\')">Excluir esta sessão</button></div>'+
     '</div>';
   }).join('');
+}
+/* ============ ESFORÇO, PERNAS, REGRA DE PROGRESSÃO, PREDITOR ============ */
+function progressionVerdict(s){
+  var rs = [], repeat = false, watch = false;
+  if(typeof s.rpe === 'number' && s.rpe >= 9){ repeat = true; rs.push('esforço ' + s.rpe + '/10 (regra: 9–10 = repetir a semana)'); }
+  if(typeof s.legs === 'number' && s.legs >= 6){ watch = true; rs.push('pernas ' + s.legs + '/10: se continuarem pesadas após 48 h, repita a semana'); }
+  (s.blocks || []).forEach(function(b){
+    if(b.targetMin != null && b.targetMin < 300 && b.prescribedType === 'distance' && b.prescribedValue <= 2000 && b.distanceM > 0){
+      var p = b.timeSec / (b.distanceM / 1000);
+      if(p < b.targetMin - 2){ repeat = true; rs.push(b.label + ' mais rápido que a faixa (' + secToPace(p) + ' vs ' + secToPace(b.targetMin) + '): regra pede repetir a semana'); }
+    }
+  });
+  return { repeat: repeat, watch: watch, reasons: rs };
+}
+function verdictHtml(s){
+  var v = progressionVerdict(s);
+  var head = v.repeat ? 'Regra de progressão: <b>repetir a semana</b>' : (v.watch ? 'Regra de progressão: <b>reavaliar em 48 h</b>' : 'Regra de progressão: <b>pode seguir o plano</b>');
+  return head + (v.reasons.length ? ' · ' + v.reasons.join('; ') : '') + '.';
+}
+function effortCardHtml(s){
+  var opts = function(id){ var o = '<option value="">—</option>'; for(var i = 0; i <= 10; i++) o += '<option value="'+i+'">'+i+'</option>'; return '<select id="'+id+'" style="width:64px">'+o+'</select>'; };
+  return '<div class="next-card" id="effortCard" style="margin-bottom:10px"><div class="lbl">Como foi o último treino?</div>'+
+    '<div class="meta">'+s.workoutName+'</div>'+
+    '<div class="meta num" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:6px">'+
+    '<label>Esforço (0–10) '+opts('effRpe')+'</label><label>Pernas (0–10) '+opts('effLegs')+'</label>'+
+    '<button class="btn btn-sm btn-primary" onclick="saveEffort(\''+s.date+'\')">Salvar</button></div>'+
+    '<div class="meta" style="margin-top:4px;opacity:.7">Pernas: 0 = leves, 10 = muita dor/peso. O app confere a sua regra de progressão.</div></div>';
+}
+async function saveEffort(dateIso){
+  var r = parseInt((document.getElementById('effRpe') || {}).value, 10), l = parseInt((document.getElementById('effLegs') || {}).value, 10);
+  if(isNaN(r) || isNaN(l)){ toast('Escolha o esforço e as pernas.'); return; }
+  var s = await storeGet('sessions:' + dateIso);
+  if(!s){ s = LOCAL_SESSIONS.filter(function(x){ return x.date === dateIso; })[0]; }
+  if(!s){ toast('Sessão não encontrada.'); return; }
+  s.rpe = r; s.legs = l;
+  LOCAL_SESSIONS.forEach(function(x){ if(x.date === dateIso){ x.rpe = r; x.legs = l; } });
+  await storeSetRetry('sessions:' + dateIso, s);
+  try{ var tr = await storeGet('trace:last'); if(tr && tr.date === dateIso){ tr.rpe = r; tr.legs = l; await storeSet('trace:last', tr); } }catch(e){}
+  toast(progressionVerdict(s).repeat ? 'Regra de progressão: repetir a semana.' : 'Salvo.');
+  renderHistory();
+}
+/* Daniels/Gilbert: VDOT a partir de uma prova; tempo equivalente em outra distância. Índice de desempenho (±10%), não VO2máx de laboratório. */
+function vdotOf(dM, tSec){
+  var t = tSec / 60, v = dM / t;
+  var vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v;
+  var pct = 0.8 + 0.1894393 * Math.exp(-0.012778 * t) + 0.2989558 * Math.exp(-0.1932605 * t);
+  return vo2 / pct;
+}
+function timeForVdot(vd, dM){
+  var lo = 60, hi = dM * 0.9;   // segundos
+  for(var i = 0; i < 60; i++){ var mid = (lo + hi) / 2; if(vdotOf(dM, mid) > vd) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+var REF_TESTS = [
+  { label: '5 km · 01/10/2026 (Strava)', d: 5000, t: 1446 },
+  { label: '5 km · 04/12/2026 (Runkeeper)', d: 5000, t: 1392 }
+];
+function getRefs(){ try{ var r = JSON.parse(localStorage.getItem('ritmoalerta:refs') || '[]'); return Array.isArray(r) ? r : []; }catch(e){ return []; } }
+function addRef(){
+  var t = parseMS((document.getElementById('refTime') || {}).value), d = parseInt((document.getElementById('refDist') || {}).value, 10);
+  var lab = ((document.getElementById('refLabel') || {}).value || '').trim();
+  if(!t || !d || d < 1500 || d > 21100){ toast('Informe distância (m) e tempo mm:ss.'); return; }
+  var r = getRefs(); r.push({ label: (lab || (d/1000 + ' km')) , d: d, t: t });
+  try{ localStorage.setItem('ritmoalerta:refs', JSON.stringify(r)); }catch(e){}
+  renderHistory();
+}
+function predictorHtml(){
+  var all = REF_TESTS.concat(getRefs());
+  var rows = all.map(function(x){
+    var vd = vdotOf(x.d, x.t), eq5 = timeForVdot(vd, 5000);
+    return '<div class="meta num" style="display:flex;justify-content:space-between;gap:8px"><span>'+x.label+' · '+secToClock(x.t)+'</span><span>VDOT '+vd.toFixed(1).replace('.',',')+' → 5 km '+secToClock(Math.round(eq5))+'</span></div>';
+  }).join('');
+  var last = all[all.length - 1], vdl = vdotOf(last.d, last.t), need = vdotOf(5000, 1320);
+  return '<div class="next-card" id="predCard" style="margin-bottom:10px"><div class="lbl">Preditor (a partir dos seus testes reais)</div>'+rows+
+    '<div class="meta" style="margin-top:6px">Teste mais recente: VDOT '+vdl.toFixed(1).replace('.',',')+' · sub-22:00 exige ≈ '+need.toFixed(1).replace('.',',')+' (faltam '+Math.max(0, need - vdl).toFixed(1).replace('.',',')+').</div>'+
+    '<div class="meta" style="margin-top:4px;opacity:.7">VDOT é índice de desempenho (Daniels), erro típico ±10%; vale para dia de prova descansado, clima ameno e percurso plano. Treino não entra aqui.</div>'+
+    '<div class="meta num" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="refLabel" placeholder="ex.: 3 km 17/01" style="width:110px"><input id="refDist" placeholder="metros" size="5" style="width:64px"><input id="refTime" placeholder="mm:ss" size="5" style="width:64px"><button class="btn btn-sm" onclick="addRef()">Adicionar teste</button></div></div>';
+}
+// ritmo médio do "bloco forte" (blocos com faixa mais rápida que 5:40/km, ponderado por distância)
+function qualityPace(s){
+  var t = 0, d = 0;
+  (s.blocks || []).forEach(function(b){ if(b.targetMin != null && b.targetMin < 340 && b.distanceM > 0){ t += b.timeSec; d += b.distanceM; } });
+  return d > 300 ? t / (d / 1000) : null;
+}
+function typeKeyOf(name){
+  var m = /\(([^)]*)\)/.exec(name || ''); if(!m) return null;
+  var w = m[1].trim().split(/[\s,]+/)[0].toLowerCase();
+  return w || null;
+}
+function compareHtml(s, all){
+  var k = typeKeyOf(s.workoutName); var p = qualityPace(s);
+  if(!k || p == null) return '';
+  var prev = null;
+  all.forEach(function(x){ if(x.date < s.date && typeKeyOf(x.workoutName) === k && qualityPace(x) != null && (!prev || x.date > prev.date)) prev = x; });
+  if(!prev) return '';
+  var pp = qualityPace(prev), diff = Math.round(p - pp);
+  var tw = function(x){ return (x.env && x.env.weather) ? ' (' + Math.round(x.env.weather.tempC) + ' °C)' : ''; };
+  var d = new Date(prev.date);
+  return '<div style="font-size:12px; margin:10px 0 2px;"><b>Comparação (' + k + '):</b> bloco forte ' + secToPace(p) + '/km' + tw(s) + ' vs ' + secToPace(pp) + '/km' + tw(prev) +
+    ' em ' + d.toLocaleDateString('pt-BR') + ' → ' + (diff === 0 ? 'igual' : (diff < 0 ? Math.abs(diff) + ' s/km mais rápido' : diff + ' s/km mais lento')) +
+    '. <span style="color:var(--muted)">Clima, esforço e duração do bloco podem diferir.</span></div>';
 }
 async function deleteSession(dateIso){
   if(!confirm('Excluir esta sessão do histórico? Não dá para desfazer.')) return;

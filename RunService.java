@@ -229,6 +229,7 @@ public class RunService extends Service {
                 b.zoneMin = o.optDouble("zoneMin", 0);
                 b.zoneMax = o.optDouble("zoneMax", 0);
             }
+            b.metaSec = o.optDouble("metaSec", 0);
             out.add(b);
         }
         return out;
