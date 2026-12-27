@@ -93,6 +93,19 @@ jobs:
           for f in ./*.java; do cp "$f" "$D/"; done
           ls -la $D
 
+      - name: Assinatura fixa (se o segredo DEBUG_KEYSTORE_B64 existir)
+        env:
+          KS: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            mkdir -p ~/.android
+            echo "$KS" | base64 -d > ~/.android/debug.keystore
+            echo "Assinatura fixa ativada. Certificado:"
+            keytool -list -keystore ~/.android/debug.keystore -storepass android | head -5
+          else
+            echo "Sem segredo DEBUG_KEYSTORE_B64: assinatura de teste (precisara desinstalar e reinstalar a cada versao)."
+          fi
+
       - name: Compilar APK
         run: |
           cd native/android
