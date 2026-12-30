@@ -63,6 +63,7 @@ public class RunEngine {
     private final List<Double> markTimes = new ArrayList<Double>(Arrays.asList(0.0)); // tempo do bloco em cada marco (0 = inicio)
     private boolean cue60Done = false, cue10Done = false;
     private boolean cue50Done = false;     // aviso de 50 m do fim do tiro
+    private final List<Integer> tiroPaces = new ArrayList<Integer>(); // ritmo (s/km) de cada tiro concluido, para a leitura ao fim de cada tiro
     private int cdLast = 99;                // ultimo numero da contagem regressiva falado
     private static final String[] NUM = { "", "Um", "Dois", "Três", "Quatro", "Cinco", "Seis", "Sete", "Oito", "Nove" };
 
@@ -115,7 +116,7 @@ public class RunEngine {
         return (b != null && "time".equals(b.type) && b.value > 300) ? 20 : 8;
     }
     /** Versao do motor (vai na trilha, para o relatorio saber qual motor rodou). */
-    public static final String VERSION = "2026-12-27a";
+    public static final String VERSION = "2026-12-29a";
     /** Margem (s/km) alem da faixa antes de alertar. So em bloco longo por tempo (tempo/limiar/facil): faixa de 6 s/km
      *  e estreita demais para GPS e para a natureza humana. Tiros e blocos curtos: sem margem. */
     private static double alertMargin(Block b) {
@@ -140,6 +141,7 @@ public class RunEngine {
     private static boolean isTiro(Block b) {
         return b != null && "distance".equals(b.type) && b.hasZone && b.zoneMin < 340 && b.value >= 400;
     }
+    private int countTiros() { int n = 0; for (Block b : blocks) if (isTiro(b)) n++; return n; }
     private Block currentBlock() { return blockIndex < blocks.size() ? blocks.get(blockIndex) : null; }
 
     private void logDiag(String entry) { if (diag.size() < 900) diag.add(entry); }
@@ -486,6 +488,18 @@ public class RunEngine {
         lastReminderAt = totalTimeSec - 4; // 1o aviso do novo bloco ja pode sair apos ~4 s
         vib(new long[] { 80, 60, 80 });
         tone(TONE_TRANSITION);
+        // ao fim de cada tiro, le o ritmo dele e dos anteriores ("Tiro 1, 4 e 27. Tiro 2, 4 e 19.")
+        if (isTiro(block) && le.distanceM >= 0.8 * block.value) {
+            tiroPaces.add((int) Math.round(le.timeSec * 1000.0 / Math.max(1, le.distanceM)));
+            if (voice && countTiros() >= 2) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < tiroPaces.size(); i++) {
+                    int p = tiroPaces.get(i);
+                    sb.append("Tiro ").append(i + 1).append(", ").append(p / 60).append(" e ").append(p % 60).append(". ");
+                }
+                say(sb.toString().trim());
+            }
+        }
         if (voice && isTiro(currentBlock())) say("Vai!");
         if (blockIndex >= blocks.size()) {
             done = true;
